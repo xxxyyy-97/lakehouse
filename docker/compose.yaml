@@ -168,3 +168,10 @@ services:
       - hue-config-runtime:/usr/share/hue/desktop/conf
       - hue-data:/usr/share/hue
     restart: unless-stopped
+
+volumes:
+  minio-data:
+  iceberg-db-data:
+  trino-catalog-runtime:
+  hue-config-runtime:
+  hue-data:
