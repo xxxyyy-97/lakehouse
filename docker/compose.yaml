@@ -1,0 +1,170 @@
+name: s3-iceberg
+
+services:
+  minio:
+    image: bitnamilegacy/minio
+    user: root
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_DEFAULT_BUCKETS: ${MINIO_DEFAULT_BUCKETS}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    restart: unless-stopped
+
+  minio-init:
+    image: bitnamilegacy/minio
+    depends_on:
+      - minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        MC=$$(command -v mc || echo /opt/bitnami/minio/bin/mc)
+
+        until $$MC alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
+          echo "Waiting for MinIO..."
+          sleep 2
+        done
+
+        $$MC mb --ignore-existing local/warehouse
+
+        echo "MinIO bucket for Iceberg/Parquet" > /tmp/README.txt
+        $$MC cp /tmp/README.txt local/warehouse/README.txt
+
+        echo "MinIO bucket initialized."
+    restart: "no"
+
+  # PostgreSQL нужен для JDBC Iceberg catalog в Trino
+  iceberg-db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${TRINO_POSTGRES_DB}
+      POSTGRES_USER: ${TRINO_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${TRINO_POSTGRES_PASSWORD}
+      HUE_DB_USER: ${HUE_DB_USER}
+      HUE_DB_PASSWORD: ${HUE_DB_PASSWORD}
+      HUE_DB_NAME: ${HUE_DB_NAME}
+    volumes:
+      - iceberg-db-data:/var/lib/postgresql/data
+      - ./init/iceberg:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  hue-config-init:
+    image: alpine:3.20
+    env_file:
+      - .env
+    volumes:
+      - ./etc/hue:/templates:ro
+      - hue-config-runtime:/usr/share/hue/desktop/conf
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apk add --no-cache gettext > /dev/null
+        rm -f /usr/share/hue/desktop/conf/hue.ini
+        echo "Rendering hue.ini.tpl"
+        envsubst < /templates/hue.ini.tpl > /usr/share/hue/desktop/conf/hue.ini
+        ls -la /usr/share/hue/desktop/conf
+    restart: "no"
+
+  trino-config-init:
+    image: alpine:3.20
+    env_file:
+      - .env
+    volumes:
+      - ./etc/trino/catalog:/templates:ro
+      - trino-catalog-runtime:/etc/trino/catalog
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apk add --no-cache gettext > /dev/null
+        rm -f /etc/trino/catalog/*.properties
+        for tpl in /templates/*.tpl; do
+          out=/etc/trino/catalog/$$(basename "$$tpl" .tpl)
+          echo "Rendering $$tpl -> $$out"
+          envsubst < "$$tpl" > "$$out"
+        done
+        ls -la /etc/trino/catalog
+    restart: "no"   
+
+  trino:
+    image: trinodb/trino:latest
+    depends_on:
+      iceberg-db:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      trino-config-init:
+        condition: service_completed_successfully
+    ports:
+      - "8080:8080"
+    volumes:
+      - trino-catalog-runtime:/etc/trino/catalog:ro
+    restart: unless-stopped
+
+  trino-init:
+    image: trinodb/trino:latest
+    depends_on:
+      trino:
+        condition: service_started
+      minio-init:
+        condition: service_completed_successfully
+    env_file:
+      - .env
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+
+        echo "Waiting for Trino..."
+        until trino --server http://trino:8080 --execute "SELECT 1" >/dev/null 2>&1; do
+          sleep 3
+        done
+
+        echo "Trino is up. Creating schema..."
+
+        until trino --server http://trino:8080 --execute "CREATE SCHEMA IF NOT EXISTS iceberg.demo WITH (location = '$$TRINO_WAREHOUSE_SCHEME://warehouse/demo')"; do
+          echo "Waiting for Iceberg catalog/schema..."
+          sleep 3
+        done
+
+        echo "Creating table..."
+        until trino --server http://trino:8080 --execute "CREATE TABLE IF NOT EXISTS iceberg.demo.orders (order_id BIGINT, customer VARCHAR, order_date DATE, amount DOUBLE) WITH (format = 'PARQUET')"; do
+          sleep 3
+        done
+
+        echo "Inserting demo rows..."
+        until trino --server http://trino:8080 --execute "INSERT INTO iceberg.demo.orders SELECT * FROM (VALUES (1, 'alice', DATE '2026-11-22', 100.5), (2, 'bob', DATE '2026-11-22', 55.0)) AS t(order_id, customer, order_date, amount) WHERE NOT EXISTS (SELECT 1 FROM iceberg.demo.orders LIMIT 1)"; do
+          sleep 3
+        done
+
+        echo "Iceberg demo table ready."
+    restart: "no"
+
+  hue:
+    image: gethue/hue:latest
+    depends_on:
+      trino:
+        condition: service_started
+      hue-config-init:
+        condition: service_completed_successfully
+    ports:
+      - "8888:8888"
+    volumes:
+      - hue-config-runtime:/usr/share/hue/desktop/conf
+      - hue-data:/usr/share/hue
+    restart: unless-stopped
