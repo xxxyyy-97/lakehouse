@@ -18,7 +18,8 @@ docker compose up -d
 # 4. Подожди 1-2 минуты, пока отработают init-контейнеры
 docker compose logs -f trino-init clickhouse-init hue
 ```
-Первый пользователь, созданный в Hue (http://localhost:8888), станет админом.
+Админ Hue создаётся автоматически сервисом hue-user-init из HUE_ADMIN_USER / HUE_ADMIN_PASSWORD; вход — этими же кредами.
+Вход в Hue `http://localhost:8888`
 
 ## Сервисы
 | Сервис            | URL                       | Назначение |
@@ -28,6 +29,7 @@ docker compose logs -f trino-init clickhouse-init hue
 | Trino UI          | http://localhost:8080     | Web UI Trino (мониторинг queries) |
 | Trino JDBC        | localhost:8080            | JDBC endpoint для DBeaver/других клиентов |
 | Hue               | http://localhost:8888     | Web SQL editor |
+| hue-user-init     |                           | one-shot: создаёт суперпользователя Hue |
 | PostgreSQL        | только внутри docker-сети | Iceberg JDBC catalog + Hue metadata DB |
 | ClickHouse HTTP   | http://localhost:8123     | JDBC/HTTP, чтение lake через s3()/iceberg() |
 | ClickHouse native | localhost:9002            | clickhouse-client с хоста |
@@ -124,6 +126,9 @@ docker compose exec trino trino --server http://localhost:8080 \
 | HUE_DB_PASSWORD           | Пароль БД Hue |
 | HUE_DB_NAME               | Имя БД Hue |
 | HUE_SECRET_KEY            | Django SECRET_KEY для Hue. for change run: `openssl rand -hex 32` |
+| HUE_ADMIN_USER            | admin HEU |
+| HUE_ADMIN_PASSWORD        | Пароль админа |
+| HUE_ADMIN_EMAIL           | мыло админа HUE |
 | CLICKHOUSE_USER           | Логин CH|
 | CLICKHOUSE_PASSWORD       | Пароль CH|
 | CLICKHOUSE_DB             | БД по умолчанию lake |
@@ -142,6 +147,7 @@ docker compose down -v
 docker compose up -d
 ```
 Все тома удалятся, init-скрипты отработают заново. Демо-таблица пересоздастся.
+После down -v админ Hue пересоздаётся автоматически, вход — HUE_ADMIN_* из .env
 
 ### Пересоздание одного сервиса
 ```bash

@@ -169,6 +169,34 @@ services:
       - hue-data:/usr/share/hue
     restart: unless-stopped
 
+  hue-user-init:
+    image: gethue/hue:latest
+    env_file:
+      - .env
+    environment:
+      DJANGO_SUPERUSER_USERNAME: ${HUE_ADMIN_USER}
+      DJANGO_SUPERUSER_PASSWORD: ${HUE_ADMIN_PASSWORD}
+      DJANGO_SUPERUSER_EMAIL: ${HUE_ADMIN_EMAIL}
+    volumes:
+      - hue-config-runtime:/usr/share/hue/desktop/conf:ro
+    depends_on:
+      hue:
+        condition: service_started
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -eu
+        echo "Waiting for Hue web (means migrations are done)..."
+        until (exec 3<>/dev/tcp/hue/8888) 2>/dev/null; do sleep 2; done
+
+        out=$$(/usr/share/hue/build/env/bin/hue createsuperuser --noinput 2>&1) && rc=0 || rc=$$?
+        echo "$$out"
+        if [ "$$rc" -ne 0 ] && ! echo "$$out" | grep -qi "already taken"; then
+          exit "$$rc"
+        fi
+        echo "Hue admin ready."
+    restart: "no"
+
   clickhouse-config-init:
     image: alpine:3.20
     env_file:
