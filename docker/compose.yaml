@@ -169,9 +169,84 @@ services:
       - hue-data:/usr/share/hue
     restart: unless-stopped
 
+  clickhouse-config-init:
+    image: alpine:3.20
+    env_file:
+      - .env
+    volumes:
+      - ./etc/clickhouse:/templates:ro
+      - clickhouse-config-runtime:/etc/clickhouse-server/config.d
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apk add --no-cache gettext > /dev/null
+        for tpl in /templates/*.tpl; do
+          out=/etc/clickhouse-server/config.d/$$(basename "$$tpl" .tpl)
+          echo "Rendering $$tpl -> $$out"
+          envsubst < "$$tpl" > "$$out"
+        done
+        ls -la /etc/clickhouse-server/config.d
+    restart: "no"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"     # HTTP (DBeaver, curl)
+      - "9002:9000"     # native TCP; хостовый 9000 занят MinIO!
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - clickhouse-config-runtime:/etc/clickhouse-server/config.d:ro
+    depends_on:
+      minio:
+        condition: service_started
+      clickhouse-config-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    restart: unless-stopped
+
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:25.8
+    env_file:
+      - .env
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        clickhouse-client --host clickhouse --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "
+          CREATE TABLE IF NOT EXISTS $${CLICKHOUSE_DB}.orders_s3
+          (
+              order_id   Int64,
+              customer   String,
+              order_date Date32,
+              amount     Float64
+          )
+          ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet')
+        "
+        echo "ClickHouse S3 demo table ready."
+    restart: "no"
+
 volumes:
   minio-data:
   iceberg-db-data:
   trino-catalog-runtime:
   hue-config-runtime:
   hue-data:
+  clickhouse-data:
+  clickhouse-config-runtime:

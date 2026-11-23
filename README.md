@@ -1,6 +1,7 @@
 # S3 Iceberg Stack
 Локальный Docker-стенд для работы с данными в S3-совместимом хранилище (MinIO) через Iceberg/Parquet.
-Подняты Trino, Hue и доступные SQL-клиенты. Предназначен для разработки и экспериментов, не для production.
+Подняты Trino, ClickHouse, Hue; клиенты — DBeaver и CLI.
+Предназначен для разработки и экспериментов, не для production.
 
 ## Быстрый старт
 ```bash
@@ -15,19 +16,21 @@ cp .env.example .env
 docker compose up -d
 
 # 4. Подожди 1-2 минуты, пока отработают init-контейнеры
-docker compose logs -f trino-init hue
+docker compose logs -f trino-init clickhouse-init hue
 ```
 Первый пользователь, созданный в Hue (http://localhost:8888), станет админом.
 
 ## Сервисы
-| Сервис        | URL                   | Назначение |
-|---------------|-----------------------|------------|
-| MinIO Console | http://localhost:9001 | Веб-интерфейс для работы с бакетами |
-| MinIO S3 API  | http://localhost:9000 | S3 endpoint для клиентов |
-| Trino UI      | http://localhost:8080 | Web UI Trino (мониторинг queries) |
-| Trino JDBC    | localhost:8080        | JDBC endpoint для DBeaver/других клиентов |
-| Hue           | http://localhost:8888 | Web SQL editor |
-| PostgreSQL    | localhost:5432        | Iceberg JDBC catalog + Hue metadata DB |
+| Сервис            | URL                       | Назначение |
+|-------------------|---------------------------|------------|
+| MinIO Console     | http://localhost:9001     | Веб-интерфейс для работы с бакетами |
+| MinIO S3 API      | http://localhost:9000     | S3 endpoint для клиентов |
+| Trino UI          | http://localhost:8080     | Web UI Trino (мониторинг queries) |
+| Trino JDBC        | localhost:8080            | JDBC endpoint для DBeaver/других клиентов |
+| Hue               | http://localhost:8888     | Web SQL editor |
+| PostgreSQL        | только внутри docker-сети | Iceberg JDBC catalog + Hue metadata DB |
+| ClickHouse HTTP   | http://localhost:8123     | JDBC/HTTP, чтение lake через s3()/iceberg() |
+| ClickHouse native | localhost:9002            | clickhouse-client с хоста |
 
 ## Структура проекта
 ```bash
@@ -40,6 +43,8 @@ s3
     ├── .env.example                            # Шаблон для .env
     ├── compose.yaml                            # Docker Compose
     ├── etc
+    │   ├── clickhouse
+    │   │   └── s3-minio.xml.tpl                # Креды MinIO для S3-запросов CH
     │   ├── hue
     │   │   └── hue.ini.tpl                     # Шаблон конфига Hue
     │   └── trino
@@ -119,6 +124,9 @@ docker compose exec trino trino --server http://localhost:8080 \
 | HUE_DB_PASSWORD           | Пароль БД Hue |
 | HUE_DB_NAME               | Имя БД Hue |
 | HUE_SECRET_KEY            | Django SECRET_KEY для Hue. for change run: `openssl rand -hex 32` |
+| CLICKHOUSE_USER           | Логин CH|
+| CLICKHOUSE_PASSWORD       | Пароль CH|
+| CLICKHOUSE_DB             | БД по умолчанию lake |
 
 ### Добавление нового каталога Iceberg
 1. Создай etc/trino/catalog/my-catalog.properties.tpl по аналогии с iceberg.properties.tpl.
@@ -139,3 +147,72 @@ docker compose up -d
 ```bash
 docker compose up -d --force-recreate hue
 ```
+
+## ClickHouse: чтение lake напрямую
+
+Сервис `clickhouse` (`clickhouse/clickhouse-server:25.8`, версия запинена) читает те же
+parquet/Iceberg-файлы из MinIO **без копирования данных к себе**.
+
+### Порты и доступ
+| Интерфейс     | Адрес                                         | Для чего |
+|---------------|-----------------------------------------------|----------|
+| HTTP          | `localhost:8123`                              | DBeaver/JDBC, curl |
+| native TCP    | `localhost:9002` (→ 9000 внутри контейнера)   | `clickhouse-client` с хоста |
+
+Хостовый 9000 занят MinIO, поэтому native проброшен как 9002.
+Логин/пароль/БД: `CLICKHOUSE_USER` / `CLICKHOUSE_PASSWORD` / `CLICKHOUSE_DB` из `.env`.
+
+### Креды MinIO
+`etc/clickhouse/s3-minio.xml.tpl` → `clickhouse-config-init` (envsubst) →
+`/etc/clickhouse-server/config.d/s3-minio.xml`. ClickHouse подписывает запросы к любому URL
+с префиксом `http://minio:9000/warehouse/` этими ключами — **в SQL креды не нужны**.
+
+### Демо-таблица
+`clickhouse-init` (one-shot, ждёт healthy `clickhouse`) создаёт `lake.orders_s3`:
+`ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet')`.
+
+### Клиенты
+DBeaver: драйвер **ClickHouse** (не Legacy), host `localhost`, port `8123`, database `lake`,
+user/password из `.env`, SSL выключен.
+
+```bash
+# с хоста
+clickhouse-client --host 127.0.0.1 --port 9002 --user ch --password ch12345
+# внутри контейнера сервера
+docker compose exec clickhouse clickhouse-client --user ch --password ch12345
+```
+
+В любом **отдельном** контейнере (init и т.п.) клиенту нужен `--host clickhouse`:
+`localhost` там указывает на сам контейнер, а не на сервер.
+
+### Три способа чтения
+| Запрос                            | Что читает                        | Особенности |
+|-----------------------------------|-----------------------------------|-------------|
+| `SELECT * FROM lake.orders_s3;`   | glob `orders-*/data/*.parquet`    | листинг в момент SELECT; новые файлы подхватываются; видит и сиротские каталоги |
+| `SELECT * FROM s3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet');` | то же, ad-hoc | без DDL |
+| `SELECT * FROM iceberg('http://minio:9000/warehouse/demo/orders-<uuid>/');` | текущий снапшот по Iceberg-метаданным | учитывает delete-файлы; не видит мусор вне метаданных |
+
+`<uuid>` меняется при пересоздании таблицы. Актуальный root: в Trino
+`SHOW CREATE TABLE iceberg.demo.orders;` → `location`.
+Если после пересоздания без очистки MinIO в бакете несколько каталогов `orders-*`,
+glob прочитает все и строки задублируются — для точных данных используй `iceberg()` или точный путь.
+
+Подбор типов под parquet:
+```sql
+DESCRIBE TABLE s3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet');
+```
+
+### Опционально
+- Запись обратно: `INSERT INTO lake.orders_s3 ...`; файлы в S3 иммутабельны, повторный insert
+  в тот же файл упадёт — смотри `s3_create_new_file_on_insert` / `s3_truncate_on_insert`.
+- Кэш повторных чтений: `SETTINGS enable_filesystem_cache = 1, filesystem_cache_name = 'cache_for_s3'`
+  плюс секция `<filesystem_caches>` в tpl.
+- Hue к ClickHouse **не подключён**: в образе `gethue/hue` нет clickhouse-диалекта; для CH — DBeaver/CLI.
+
+### Troubleshooting CH
+| Симптом                                                   | Причина / фикс |
+|-----------------------------------------------------------|----------------|
+| `Connection refused (localhost:9000)` в init-контейнере   | клиенту нужен `--host clickhouse` |
+| `UNKNOWN_TABLE lake.orders_s3`                            | не отработал `clickhouse-init`: `docker compose logs clickhouse-init`, затем `docker compose up -d --force-recreate clickhouse-init` |
+| `Authentication failed` в DBeaver                         | user/password не из `.env` |
+| DBeaver лезет в 8443 / ругается на SSL                    | port `8123`, `ssl=false` в Driver properties |
