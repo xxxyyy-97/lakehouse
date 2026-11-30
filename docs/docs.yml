@@ -1,0 +1,73 @@
+version: "1.0"
+project:
+  title: тестовый проект s3
+  path: ~/projects/s3
+  docs: docs
+  readme:
+    title: Архитектура и инфраструктура s3
+    intro: |
+      Этот набор документов предоставляет полный технический контекст системы 
+      Lakehouse на базе s3, clickhouse, trino и hue.
+    warning: |
+      Все файлы в этом каталоге сгенерированы автоматически.
+      Не редактируйте их вручную!
+    columns:
+      - file
+      - description
+  items:
+    - item: project_tree
+      render: 99
+      file: PROJECT_TREE.md
+      description: >
+        в этом файле сохранена структура проекта s3.
+      content:
+        - cmd: tree
+          args:
+            - flag: a
+            - flag: I
+              value: '.git'
+          title: Особенности структуры
+    - item: infrastructure
+      render: 10
+      file: INFRASTRUCTURE.md
+      description: |
+        в этом файле раскрыта инфраструктура проекта.
+      content:
+        - type: table
+          title: Состав стенда
+          headers: ["Сервис", "Образ", "Порт на хосте", "Назначение"]
+          rows:
+            - ["minio", "bitnamilegacy/minio", "9000,9001", "S3 хранилище"]
+            - ["iceberg-db", "postgres:17", "нет", "JDBC Iceberg catalog в Trino"]
+            - ["trino", "trinodb/trino:latest", "8080", "Trino"]
+            - ["hue", "gethue/hue:latest", "8888", "Hue"]
+            - ["clickhouse", "clickhouse/clickhouse-server:25.8", "8123,9002", "ClickHouse"]
+        - cmd: cat
+          args: docker/compose.yaml
+          title: Описание compose.yaml         
+        - cmd: cat
+          args: docker/etc/clickhouse/s3-minio.xml.tpl
+          title: Шаблон настроек ClickHouse   
+        - cmd: cat
+          args: docker/etc/hue/hue.ini.tpl
+          title: Шаблон настроек Hue 
+        - cmd: awk
+          lang: bash
+          args: 
+            - 'FNR==1 {print "\n==>", FILENAME, "<==\n"} 1'
+            - docker/etc/trino/catalog/*
+          title: Шаблоны настроек Trino
+        - cmd: cat
+          args: docker/init/iceberg/01-iceberg-jdbc.sql
+          title: Настройка метаданных iceberg 
+        - cmd: cat
+          args: docker/init/iceberg/02-hue-db.sh
+          title: Настройка БД для Hue
+        - type: alert
+          alert: WARNING
+          body: |
+            Файл docker/.env содержит секреты.
+            В репозитории хранится только .env.example.
+        - cmd: cat
+          args: docker/.env.example
+          title: Шаблон переменных окружения. Переименуйте в .env и подставьте нужные значения
