@@ -1,6 +1,26 @@
 name: s3-iceberg
 
 services:
+  source:
+    image: postgres:17
+    container_name: pg-source
+    command: ["postgres","-c","wal_level=logical","-c","max_wal_senders=10","-c","max_replication_slots=10"]
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
+      POSTGRES_DB: ${SOURCE_DB_NAME}
+      SOURCE_DEBEZIUM_USER: ${SOURCE_DEBEZIUM_USER}
+      SOURCE_DEBEZIUM_PASSWORD: ${SOURCE_DEBEZIUM_PASSWORD}
+    ports: ["${SOURCE_DB_PORT}:5432"]
+    volumes:
+      - ./init/source:/docker-entrypoint-initdb.d
+      - source-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   minio:
     image: bitnamilegacy/minio
     user: root
@@ -172,6 +192,7 @@ services:
     restart: unless-stopped
 
 volumes:
+  source-data:
   minio-data:
   iceberg-db-data:
   trino-catalog-runtime:
