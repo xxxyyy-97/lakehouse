@@ -487,7 +487,7 @@ echo "Hue role and database created."
 > Файл docker/.env содержит секреты.
 > В репозитории хранится только .env.example.
 
-## Шаблон переменных окружения. Переименуйте в .env и подставьте нужные значения
+## Шаблон переменных окружения.
 
 ```bash
 cat docker/.env.example
@@ -527,3 +527,5 @@ KAFKA_CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk
 # for change run: openssl rand -hex 32
 HUE_SECRET_KEY=change-me-0123456789abcdef0123456789
 ```
+
+Переименуйте в .env и подставьте нужные значения
