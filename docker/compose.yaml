@@ -61,6 +61,50 @@ services:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
       DYNAMIC_CONFIG_ENABLED: "true"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
+    restart: unless-stopped
+
+  connect:
+    build:
+      context: ./build
+      dockerfile: Dockerfile.connect
+    container_name: connect
+    depends_on:
+      kafka:
+        condition: service_healthy
+      source:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports: ["8083:8083"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-1
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_OFFSET_FLUSH_INTERVAL_MS: 10000
+      CONNECT_PLUGIN_PATH: /kafka/connect
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      SOURCE_DEBEZIUM_USER: ${SOURCE_DEBEZIUM_USER}
+      SOURCE_DEBEZIUM_PASSWORD: ${SOURCE_DEBEZIUM_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connector-plugins >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
     restart: unless-stopped
 
   minio:
@@ -232,6 +276,20 @@ services:
         soft: 262144
         hard: 262144
     restart: unless-stopped
+  
+  jikkou:
+    image: streamthoughts/jikkou:latest
+    profiles: ["tools"]              # не стартует при обычном up -d
+    depends_on:
+      connect:
+        condition: service_healthy
+    environment:
+      JIKKOUCONFIG: /etc/jikkou/contexts.json
+    volumes:
+      - ./jikkou/contexts.json:/etc/jikkou/contexts.json:ro
+      - ./jikkou/application.conf:/work/application.conf:ro
+      - ../connectors:/work/connectors:ro
+    working_dir: /work
 
 volumes:
   source-data:
