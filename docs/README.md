@@ -9,15 +9,21 @@
 > > uv run llm-docs-gen --config docs/docs.yml
 > > ```
 
-Этот набор документов предоставляет полный технический контекст системы 
-Lakehouse на базе s3, clickhouse, trino и hue.
+Этот набор документов предоставляет полный технический контекст системы
+Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
+включая CDC pipeline (PostgreSQL → Debezium → Kafka → S3).
 
 ## Содержание
 
 | Файл | Описание |
 | --- | --- |
 | [INFRASTRUCTURE.md](./INFRASTRUCTURE.md) | в этом файле раскрыта инфраструктура проекта. |
+| [DEBEZIUM.md](./DEBEZIUM.md) | Конфигурация Debezium source и S3 sink коннекторов. Манифесты управляются через jikkou. |
+| [CDC_SOURCE_INIT.md](./CDC_SOURCE_INIT.md) | Init-скрипты источника CDC: роль debezium, таблица orders, publication. |
+| [JIKKOU_CONFIG.md](./JIKKOU_CONFIG.md) | Конфигурация jikkou: контексты и подключение к Kafka Connect. |
+| [CONNECT_BUILD.md](./CONNECT_BUILD.md) | Сборка образа Kafka Connect с S3 sink плагином. |
+| [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | Чтение CDC журнала из MinIO через ClickHouse S3 engine. |
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта s3. |
 
 ---
-*Последняя генерация: 2026-12-03 15:17*
+*Последняя генерация: 2026-12-03 20:05*

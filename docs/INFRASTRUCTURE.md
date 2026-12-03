@@ -9,11 +9,16 @@ descripton:
 
 | Сервис | Образ | Порт на хосте | Назначение |
 | --- | --- | --- | --- |
+| source | postgres:17 | 5433 | CDC источник, БД app |
+| kafka | confluentinc/cp-kafka:7.7.1 | 29092 | KRaft брокер, 1 партиция |
+| connect | debezium/connect:3.0.0.Final + S3 plugin | 8083 | Kafka Connect REST |
+| kafka-ui | ghcr.io/kafbat/kafka-ui:latest | 8085 | Web UI Kafka + Connect |
 | minio | bitnamilegacy/minio | 9000,9001 | S3 хранилище |
-| iceberg-db | postgres:17 | нет | JDBC Iceberg catalog в Trino |
+| iceberg-db | postgres:17 | нет | JDBC Iceberg catalog + Hue metadata |
 | trino | trinodb/trino:latest | 8080 | Trino |
 | hue | gethue/hue:latest | 8888 | Hue |
 | clickhouse | clickhouse/clickhouse-server:25.8 | 8123,9002 | ClickHouse |
+| jikkou | streamthoughts/jikkou:latest | нет (tools profile) | GitOps управление коннекторами |
 
 ## Описание compose.yaml
 
@@ -171,7 +176,7 @@ services:
       - iceberg-db-data:/var/lib/postgresql/data
       - ./init/iceberg:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -417,7 +422,7 @@ s3.aws-access-key=${MINIO_ROOT_USER}
 s3.aws-secret-key=${MINIO_ROOT_PASSWORD}
 s3.region=us-east-1
 
-==> docker/etc/trino/catalog/iceberg_hms.properties.tpl <==
+==> docker/etc/trino/catalog/iceberg_hms.properties.tpl.disabled <==
 
 connector.name=iceberg
 

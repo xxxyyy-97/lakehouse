@@ -32,10 +32,12 @@ tree -a -I '.git|deprecated'
 │   │       └── catalog
 │   │           ├── hive.properties.tpl
 │   │           ├── iceberg.properties.tpl
-│   │           └── iceberg_hms.properties.tpl
+│   │           └── iceberg_hms.properties.tpl.disabled
 │   ├── init
 │   │   ├── clickhouse
-│   │   │   └── 01-orders_s3.sql
+│   │   │   ├── 01-orders_s3.sql
+│   │   │   ├── 02-orders_hist.sql
+│   │   │   └── 03-views.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -60,10 +62,15 @@ tree -a -I '.git|deprecated'
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
 └── docs
+    ├── CDC_SOURCE_INIT.md
+    ├── CLICKHOUSE_CDC.md
+    ├── CONNECT_BUILD.md
+    ├── DEBEZIUM.md
     ├── INFRASTRUCTURE.md
+    ├── JIKKOU_CONFIG.md
     ├── PROJECT_TREE.md
     ├── README.md
     └── docs.yml
 
-17 directories, 36 files
+17 directories, 43 files
 ```
