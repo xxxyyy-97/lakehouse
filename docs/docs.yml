@@ -77,7 +77,9 @@ project:
             В репозитории хранится только .env.example.
         - cmd: cat
           args: docker/.env.example
-          title: Шаблон переменных окружения. Переименуйте в .env и подставьте нужные значения
+          title: Шаблон переменных окружения.
+        - type: text
+          body: Переименуйте в .env и подставьте нужные значения
 
     - item: debezium
       render: 20
