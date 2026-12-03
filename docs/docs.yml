@@ -51,10 +51,10 @@ project:
             - ["jikkou", "streamthoughts/jikkou:latest", "нет (tools profile)", "GitOps управление коннекторами"]
         - cmd: cat
           args: docker/compose.yaml
-          title: Описание compose.yaml         
+          title: Описание compose.yaml
         - cmd: cat
           args: docker/etc/clickhouse/s3-minio.xml.tpl
-          title: Шаблон настроек ClickHouse   
+          title: Шаблон настроек ClickHouse
         - cmd: cat
           args: docker/etc/hue/hue.ini.tpl
           title: Шаблон настроек Hue 
@@ -70,16 +70,16 @@ project:
         - cmd: cat
           args: docker/init/iceberg/02-hue-db.sh
           title: Настройка БД для Hue
-        - type: alert
-          alert: WARNING
-          body: |
-            Файл docker/.env содержит секреты.
-            В репозитории хранится только .env.example.
         - cmd: cat
           args: docker/.env.example
           title: Шаблон переменных окружения.
         - type: text
           body: Переименуйте в .env и подставьте нужные значения
+        - type: alert
+          alert: WARNING
+          body: |
+            Файл docker/.env содержит секреты.
+            В репозитории хранится только .env.example.
 
     - item: debezium
       render: 20
@@ -207,5 +207,6 @@ project:
         - type: text
           body: |
             `v_orders_hist` — все записи журнала + вычисляемые op/deleted/commit_ts.
+
             `v_orders_current` — последняя версия каждой строки без удалённых.
             Запросы к журналу делай через views, а не напрямую к orders_hist.

@@ -483,10 +483,6 @@ psql -v ON_ERROR_STOP=1 \
 echo "Hue role and database created."
 ```
 
-> [!WARNING]
-> Файл docker/.env содержит секреты.
-> В репозитории хранится только .env.example.
-
 ## Шаблон переменных окружения.
 
 ```bash
@@ -529,3 +525,7 @@ HUE_SECRET_KEY=change-me-0123456789abcdef0123456789
 ```
 
 Переименуйте в .env и подставьте нужные значения
+
+> [!WARNING]
+> Файл docker/.env содержит секреты.
+> В репозитории хранится только .env.example.

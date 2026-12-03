@@ -77,5 +77,6 @@ FROM (
 ```
 
 `v_orders_hist` — все записи журнала + вычисляемые op/deleted/commit_ts.
+
 `v_orders_current` — последняя версия каждой строки без удалённых.
 Запросы к журналу делай через views, а не напрямую к orders_hist.
