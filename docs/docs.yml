@@ -25,7 +25,7 @@ project:
           args:
             - flag: a
             - flag: I
-              value: '.git'
+              value: '.git|deprecated'
           title: Особенности структуры
     - item: infrastructure
       render: 10

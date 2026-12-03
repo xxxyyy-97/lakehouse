@@ -8,7 +8,7 @@ descripton:
 ## Особенности структуры
 
 ```bash
-tree -a -I .git
+tree -a -I '.git|deprecated'
 ```
 ```bash
 .
@@ -40,9 +40,6 @@ tree -a -I .git
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
 │   │   │   └── 02-hue-db.sql.tpl
-│   │   ├── other
-│   │   │   ├── 02-orders_hist.back
-│   │   │   └── 03-views.back
 │   │   ├── source
 │   │   │   ├── 01-role-debezium.sh
 │   │   │   ├── 01-role-debezium.sql.tpl
@@ -68,5 +65,5 @@ tree -a -I .git
     ├── README.md
     └── docs.yml
 
-18 directories, 38 files
+17 directories, 36 files
 ```
