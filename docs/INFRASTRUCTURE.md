@@ -24,6 +24,112 @@ cat docker/compose.yaml
 name: s3-iceberg
 
 services:
+  source:
+    image: postgres:17
+    container_name: pg-source
+    command: ["postgres","-c","wal_level=logical","-c","max_wal_senders=10","-c","max_replication_slots=10"]
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
+      POSTGRES_DB: ${SOURCE_DB_NAME}
+      SOURCE_DEBEZIUM_USER: ${SOURCE_DEBEZIUM_USER}
+      SOURCE_DEBEZIUM_PASSWORD: ${SOURCE_DEBEZIUM_PASSWORD}
+    ports: ["${SOURCE_DB_PORT}:5432"]
+    volumes:
+      - ./init/source:/docker-entrypoint-initdb.d
+      - source-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.1
+    container_name: kafka
+    ports: ["29092:29092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+    restart: unless-stopped
+
+  kafka-ui:
+    # image: provectuslabs/kafka-ui:latest
+    image: ghcr.io/kafbat/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on: [kafka]
+    ports: ["8085:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
+    restart: unless-stopped
+
+  connect:
+    build:
+      context: ./build
+      dockerfile: Dockerfile.connect
+    container_name: connect
+    depends_on:
+      kafka:
+        condition: service_healthy
+      source:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports: ["8083:8083"]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: connect-1
+      CONFIG_STORAGE_TOPIC: _connect_configs
+      OFFSET_STORAGE_TOPIC: _connect_offsets
+      STATUS_STORAGE_TOPIC: _connect_status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_OFFSET_FLUSH_INTERVAL_MS: 10000
+      CONNECT_PLUGIN_PATH: /kafka/connect
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      SOURCE_DEBEZIUM_USER: ${SOURCE_DEBEZIUM_USER}
+      SOURCE_DEBEZIUM_PASSWORD: ${SOURCE_DEBEZIUM_PASSWORD}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connector-plugins >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
   minio:
     image: bitnamilegacy/minio
     user: root
@@ -46,23 +152,9 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        MC=$$(command -v mc || echo /opt/bitnami/minio/bin/mc)
-
-        until $$MC alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD"; do
-          echo "Waiting for MinIO..."
-          sleep 2
-        done
-
-        $$MC mb --ignore-existing local/warehouse
-
-        echo "MinIO bucket for Iceberg/Parquet" > /tmp/README.txt
-        $$MC cp /tmp/README.txt local/warehouse/README.txt
-
-        echo "MinIO bucket initialized."
+    volumes:
+      - ./scripts/minio-init.sh:/scripts/init.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
     restart: "no"
 
   # PostgreSQL нужен для JDBC Iceberg catalog в Trino
@@ -91,16 +183,9 @@ services:
       - .env
     volumes:
       - ./etc/hue:/templates:ro
+      - ./scripts/hue-config-init.sh:/scripts/init.sh:ro
       - hue-config-runtime:/usr/share/hue/desktop/conf
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        apk add --no-cache gettext > /dev/null
-        rm -f /usr/share/hue/desktop/conf/hue.ini
-        echo "Rendering hue.ini.tpl"
-        envsubst < /templates/hue.ini.tpl > /usr/share/hue/desktop/conf/hue.ini
-        ls -la /usr/share/hue/desktop/conf
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
     restart: "no"
 
   trino-config-init:
@@ -109,19 +194,9 @@ services:
       - .env
     volumes:
       - ./etc/trino/catalog:/templates:ro
+      - ./scripts/trino-config-init.sh:/scripts/init.sh:ro
       - trino-catalog-runtime:/etc/trino/catalog
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        apk add --no-cache gettext > /dev/null
-        rm -f /etc/trino/catalog/*.properties
-        for tpl in /templates/*.tpl; do
-          out=/etc/trino/catalog/$$(basename "$$tpl" .tpl)
-          echo "Rendering $$tpl -> $$out"
-          envsubst < "$$tpl" > "$$out"
-        done
-        ls -la /etc/trino/catalog
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
     restart: "no"   
 
   trino:
@@ -146,36 +221,10 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
-    env_file:
-      - .env
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-
-        echo "Waiting for Trino..."
-        until trino --server http://trino:8080 --execute "SELECT 1" >/dev/null 2>&1; do
-          sleep 3
-        done
-
-        echo "Trino is up. Creating schema..."
-
-        until trino --server http://trino:8080 --execute "CREATE SCHEMA IF NOT EXISTS iceberg.demo WITH (location = '$$TRINO_WAREHOUSE_SCHEME://warehouse/demo')"; do
-          echo "Waiting for Iceberg catalog/schema..."
-          sleep 3
-        done
-
-        echo "Creating table..."
-        until trino --server http://trino:8080 --execute "CREATE TABLE IF NOT EXISTS iceberg.demo.orders (order_id BIGINT, customer VARCHAR, order_date DATE, amount DOUBLE) WITH (format = 'PARQUET')"; do
-          sleep 3
-        done
-
-        echo "Inserting demo rows..."
-        until trino --server http://trino:8080 --execute "INSERT INTO iceberg.demo.orders SELECT * FROM (VALUES (1, 'alice', DATE '2026-11-22', 100.5), (2, 'bob', DATE '2026-11-22', 55.0)) AS t(order_id, customer, order_date, amount) WHERE NOT EXISTS (SELECT 1 FROM iceberg.demo.orders LIMIT 1)"; do
-          sleep 3
-        done
-
-        echo "Iceberg demo table ready."
+    volumes:
+      - ./scripts/trino-init.sh:/scripts/init.sh:ro
+      - ./init/trino:/scripts/sql:ro
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
     restart: "no"
 
   hue:
@@ -202,22 +251,11 @@ services:
       DJANGO_SUPERUSER_EMAIL: ${HUE_ADMIN_EMAIL}
     volumes:
       - hue-config-runtime:/usr/share/hue/desktop/conf:ro
+      - ./scripts/hue-user-init.sh:/scripts/init.sh:ro
     depends_on:
       hue:
         condition: service_started
-    entrypoint: ["/bin/bash", "-c"]
-    command:
-      - |
-        set -eu
-        echo "Waiting for Hue web (means migrations are done)..."
-        until (exec 3<>/dev/tcp/hue/8888) 2>/dev/null; do sleep 2; done
-
-        out=$$(/usr/share/hue/build/env/bin/hue createsuperuser --noinput 2>&1) && rc=0 || rc=$$?
-        echo "$$out"
-        if [ "$$rc" -ne 0 ] && ! echo "$$out" | grep -qi "already taken"; then
-          exit "$$rc"
-        fi
-        echo "Hue admin ready."
+    entrypoint: ["/bin/bash", "/scripts/init.sh"]
     restart: "no"
 
   clickhouse-config-init:
@@ -226,18 +264,9 @@ services:
       - .env
     volumes:
       - ./etc/clickhouse:/templates:ro
+      - ./scripts/clickhouse-config-init.sh:/scripts/init.sh:ro
       - clickhouse-config-runtime:/etc/clickhouse-server/config.d
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        apk add --no-cache gettext > /dev/null
-        for tpl in /templates/*.tpl; do
-          out=/etc/clickhouse-server/config.d/$$(basename "$$tpl" .tpl)
-          echo "Rendering $$tpl -> $$out"
-          envsubst < "$$tpl" > "$$out"
-        done
-        ls -la /etc/clickhouse-server/config.d
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
     restart: "no"
 
   clickhouse:
@@ -247,12 +276,14 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+      CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
     ports:
       - "8123:8123"     # HTTP (DBeaver, curl)
       - "9002:9000"     # native TCP; хостовый 9000 занят MinIO!
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - clickhouse-config-runtime:/etc/clickhouse-server/config.d:ro
+      - ./init/clickhouse:/docker-entrypoint-initdb.d:ro
     depends_on:
       minio:
         condition: service_started
@@ -268,32 +299,24 @@ services:
         soft: 262144
         hard: 262144
     restart: unless-stopped
-
-  clickhouse-init:
-    image: clickhouse/clickhouse-server:25.8
-    env_file:
-      - .env
+  
+  jikkou:
+    image: streamthoughts/jikkou:latest
+    profiles: ["tools"]              # не стартует при обычном up -d
     depends_on:
-      clickhouse:
+      connect:
         condition: service_healthy
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -eu
-        clickhouse-client --host clickhouse --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query "
-          CREATE TABLE IF NOT EXISTS $${CLICKHOUSE_DB}.orders_s3
-          (
-              order_id   Int64,
-              customer   String,
-              order_date Date32,
-              amount     Float64
-          )
-          ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet')
-        "
-        echo "ClickHouse S3 demo table ready."
-    restart: "no"
+    environment:
+      JIKKOUCONFIG: /etc/jikkou/contexts.json
+    volumes:
+      - ./jikkou/contexts.json:/etc/jikkou/contexts.json:ro
+      - ./jikkou/application.conf:/work/application.conf:ro
+      - ../connectors:/work/connectors:ro
+    working_dir: /work
 
 volumes:
+  source-data:
+  kafka-data:
   minio-data:
   iceberg-db-data:
   trino-catalog-runtime:
@@ -359,6 +382,19 @@ options='{"url": "http://trino:8080"}'
 awk 'FNR==1 {print "\n==>", FILENAME, "<==\n"} 1' 'docker/etc/trino/catalog/*'
 ```
 ```bash
+
+==> docker/etc/trino/catalog/hive.properties.tpl <==
+
+connector.name=hive
+hive.metastore=file
+hive.metastore.catalog.dir=s3://warehouse/_metastore/
+
+fs.s3.enabled=true
+s3.endpoint=http://minio:9000
+s3.path-style-access=true
+s3.aws-access-key=${MINIO_ROOT_USER}
+s3.aws-secret-key=${MINIO_ROOT_PASSWORD}
+s3.region=us-east-1
 
 ==> docker/etc/trino/catalog/iceberg.properties.tpl <==
 
@@ -431,10 +467,13 @@ cat docker/init/iceberg/02-hue-db.sh
 #!/bin/sh
 set -e
 
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-    CREATE ROLE "$HUE_DB_USER" LOGIN PASSWORD '$HUE_DB_PASSWORD';
-    CREATE DATABASE "$HUE_DB_NAME" OWNER "$HUE_DB_USER";
-EOSQL
+psql -v ON_ERROR_STOP=1 \
+     -v hue_user="$HUE_DB_USER" \
+     -v hue_password="$HUE_DB_PASSWORD" \
+     -v hue_db="$HUE_DB_NAME" \
+     --username "$POSTGRES_USER" \
+     --dbname "$POSTGRES_DB" \
+     -f /docker-entrypoint-initdb.d/02-hue-db.sql.tpl
 
 echo "Hue role and database created."
 ```
