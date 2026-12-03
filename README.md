@@ -34,31 +34,6 @@ docker compose logs -f trino-init clickhouse-init hue
 | ClickHouse HTTP   | http://localhost:8123     | JDBC/HTTP, чтение lake через s3()/iceberg() |
 | ClickHouse native | localhost:9002            | clickhouse-client с хоста |
 
-## Структура проекта
-```bash
-tree -a -I '.git' s3              
-s3
-├── .gitignore
-├── README.md                                   # Этот файл
-└── docker
-    ├── .env                                    # Секреты (НЕ в git)
-    ├── .env.example                            # Шаблон для .env
-    ├── compose.yaml                            # Docker Compose
-    ├── etc
-    │   ├── clickhouse
-    │   │   └── s3-minio.xml.tpl                # Креды MinIO для S3-запросов CH
-    │   ├── hue
-    │   │   └── hue.ini.tpl                     # Шаблон конфига Hue
-    │   └── trino
-    │       └── catalog
-    │           ├── iceberg.properties.tpl      # JDBC catalog
-    │           └── iceberg_hms.properties.tpl  # HMS catalog (экспериментально)
-    └── init
-        └── iceberg
-            ├── 01-iceberg-jdbc.sql             # Создание таблиц Iceberg JDBC
-            └── 02-hue-db.sh                    # Создание БД и роли для Hue
-```
-
 ## Подключение
 
 ### MinIO Console
