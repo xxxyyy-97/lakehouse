@@ -22,8 +22,8 @@ Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
 | [CDC_SOURCE_INIT.md](./CDC_SOURCE_INIT.md) | Init-скрипты источника CDC: роль debezium, таблица orders, publication. |
 | [JIKKOU_CONFIG.md](./JIKKOU_CONFIG.md) | Конфигурация jikkou: контексты и подключение к Kafka Connect. |
 | [CONNECT_BUILD.md](./CONNECT_BUILD.md) | Сборка образа Kafka Connect с S3 sink плагином. |
-| [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | Чтение CDC журнала из MinIO через ClickHouse S3 engine. |
+| [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | Чтение CDC журнала из MinIO через ClickHouse S3 engine. Таблицы и views создаются init-скриптами ... |
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта s3. |
 
 ---
-*Последняя генерация: 2026-12-03 20:05*
+*Последняя генерация: 2026-12-03 20:23*
