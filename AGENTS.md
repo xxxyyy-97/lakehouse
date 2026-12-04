@@ -12,7 +12,7 @@ CDC pipeline: PostgreSQL → Debezium → Kafka Connect → S3 (insert-only NDJS
 
 Техническая документация генерируется автоматически из `docs/docs.yml`:
 ```bash
-uv run llm-docs-gen --config docs/docs.yml
+uv run docs-gen --config docs/docs.yml
 ```
 Файлы `docs/*.md` — результат генерации. Не редактируй их напрямую.
 Правь `docs/docs.yml` или исходные файлы проекта, затем перегенерируй.
@@ -26,7 +26,7 @@ uv run llm-docs-gen --config docs/docs.yml
 - `docker/scripts/` — shell-скрипты отдельных init-сервисов (envsubst, wait-loop, mc, hue CLI)
 - `docker/build/Dockerfile.connect` — сборка образа Connect с S3 плагином
 - `docker/jikkou/` — конфигурация jikkou (contexts.json + application.conf)
-- `docs/*.md` - автоматически сгенерированная документация с помощью [llm-docs-gen](https://github.com/xxxyyy-97/llm-docs-gen) на основе манифеста `docs/docs.yml`
+- `docs/*.md` - автоматически сгенерированная документация с помощью [docs-gen](https://github.com/xxxyyy-97/docs-gen) на основе манифеста `docs/docs.yml`
 
 ### init vs scripts
 `init/` = данные и схема внутри сервиса (postgres initdb.d, clickhouse initdb.d, trino SQL).
