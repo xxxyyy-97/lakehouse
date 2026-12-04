@@ -13,6 +13,7 @@ tree -a -I '.git|deprecated'
 ```bash
 .
 ├── .gitignore
+├── AGENTS.md
 ├── README.md
 ├── connectors
 │   ├── pg-orders-source.yaml
@@ -72,5 +73,5 @@ tree -a -I '.git|deprecated'
     ├── README.md
     └── docs.yml
 
-17 directories, 43 files
+17 directories, 44 files
 ```
