@@ -38,7 +38,8 @@ tree -a -I '.git|deprecated'
 │   │   ├── clickhouse
 │   │   │   ├── 01-orders_s3.sql
 │   │   │   ├── 02-orders_hist.sql
-│   │   │   └── 03-views.sql
+│   │   │   ├── 03-views.sql
+│   │   │   └── 04-scd2.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -65,6 +66,7 @@ tree -a -I '.git|deprecated'
 └── docs
     ├── CDC_SOURCE_INIT.md
     ├── CLICKHOUSE_CDC.md
+    ├── CLICKHOUSE_SCD2.md
     ├── CONNECT_BUILD.md
     ├── DEBEZIUM.md
     ├── INFRASTRUCTURE.md
@@ -73,5 +75,5 @@ tree -a -I '.git|deprecated'
     ├── README.md
     └── docs.yml
 
-17 directories, 44 files
+17 directories, 46 files
 ```

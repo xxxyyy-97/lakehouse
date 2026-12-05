@@ -210,3 +210,37 @@ project:
 
             `v_orders_current` — последняя версия каждой строки без удалённых.
             Запросы к журналу делай через views, а не напрямую к orders_hist.
+
+    - item: clickhouse_scd2
+      render: 70
+      file: CLICKHOUSE_SCD2.md
+      description: |
+        SCD Type 2 поверх CDC журнала. Таблица версий, view с valid_from/valid_to,
+        автообновление через refreshable materialized view.
+      content:
+        - cmd: cat
+          args: docker/init/clickhouse/04-scd2.sql
+          title: DDL таблицы версий, view и MV
+        - type: text
+          body: |
+            Цепочка автоматического обновления:
+            PG commit → Debezium → Kafka → S3 sink (≤5s) → orders_hist (S3 engine)
+            → v_orders_hist (VIEW) → orders_versions_mv (REFRESH EVERY 1 MINUTE APPEND)
+            → orders_versions (ReplacingMergeTree) → v_orders_scd2 (VIEW FINAL + lead)
+
+            Максимальная задержка от коммита до SCD2: ~65 секунд.
+            Ручное вмешательство не требуется первоначального создания объектов.
+
+            Интервалы закрытые `[valid_from, valid_to]` благодаря `lead(valid_from - 1ms)`.
+            BETWEEN работает без дублей на границах. Sentinel: 2299-12-31 (лимит DateTime64(3) в CH 25.8).
+
+            Запросы:
+            ```sql
+            -- Текущее состояние
+            SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1 AND is_deleted = 0;
+
+            -- Состояние на момент времени
+            SELECT * FROM lake.v_orders_scd2
+            WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
+              AND is_deleted = 0;
+            ```

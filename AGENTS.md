@@ -51,6 +51,13 @@ uv run docs-gen --config docs/docs.yml
 - Креды MinIO берутся из config.d/s3-minio.xml (endpoint prefix match). В SQL креды не передавай.
 - `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"` обязателен — иначе init выполнится только на пустом томе.
 
+### SCD2
+- Таблица версий: `ReplacingMergeTree(kafka_offset)` с `ORDER BY (id, valid_from)`. Не добавляй kafka_offset в ORDER BY таблицы — одинаковый commit_ts означает одну транзакцию, промежуточные состояния ненаблюдаемы и должны схлопываться.
+- View: `lead(valid_from - INTERVAL 1 MILLISECOND, 1, sentinel)` — вычитание ВНУТРИ lead, не снаружи. Иначе sentinel модифицируется и is_current ломается.
+- Sentinel: `toDateTime64('2299-12-31 00:00:00', 3, 'UTC')`. В CH 25.8 DateTime64(3) каппится на 2299, не 9999.
+- Refreshable MV: обязательно `APPEND TO`. Без APPEND каждый refresh заменяет содержимое таблицы → история теряется.
+- Закрытые интервалы `[valid_from, valid_to]`: BETWEEN работает. Для ASOF JOIN используй таблицу версий напрямую (не view).
+
 ### Kafka Connect / Jikkou
 - Манифесты в `connectors/` управляются через jikkou, не через REST API вручную.
 - `${env:VAR}` в манифестах раскрывается на стороне Connect worker (EnvVarConfigProvider), не jikkou. Переменная должна быть в environment контейнера connect.

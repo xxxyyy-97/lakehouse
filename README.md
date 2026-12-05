@@ -20,6 +20,8 @@ docker compose ps            # все healthy / exited (0)
 ```bash
 docker compose run --rm jikkou apply --files connectors/
 ```
+> После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
+> Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~65 секунд.
 
 ## Документация
 Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml)
@@ -41,10 +43,15 @@ Host: `localhost`, Port: `8080`, User: любое, Password: пусто, Schema:
 
 ### CDC журнал в ClickHouse
 ```bash
-SELECT * FROM lake.v_orders_hist ORDER BY kafka_offset;
-SELECT * FROM lake.v_orders_current ORDER BY id;
+SELECT * FROM lake.v_orders_hist ORDER BY kafka_offset;       -- сырой журнал
+SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1;        -- текущее состояние (SCD2)
+SELECT * FROM lake.v_orders_scd2                              -- история версий
+WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to;
 ```
-Подробности — в [docs/CLICKHOUSE_CDC.md](docs/CLICKHOUSE_CDC.md).
+SCD2 обновляется автоматически каждую минуту после применения коннекторов.
+Подробности:
+- [docs/CLICKHOUSE_CDC.md](docs/CLICKHOUSE_CDC.md)
+- [docs/CLICKHOUSE_SCD2.md](docs/CLICKHOUSE_SCD2.md)
 
 ## Сброс
 ```bash
