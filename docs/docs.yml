@@ -319,44 +319,29 @@ project:
             ```
             Ожидание: 1 строка, status=new, is_current=1, is_deleted=0.
 
-            **Шаг 2: UPDATE id=2**
+            **Шаг 2: UPDATE id=2 и DELETE id=3**
             ```bash
             docker exec -it pg-source psql -U postgres -d app -c \
-              "UPDATE public.orders SET status='paid', updated_at=now() WHERE id=2;"
+            "UPDATE public.orders SET status='paid', updated_at=now() WHERE id=2;
+             DELETE FROM public.orders WHERE id=3;"
             ```
             Проверка через 65с:
             ```bash
             docker exec -it clickhouse ch-query \
             "SELECT id, status, is_current, is_deleted, valid_from, valid_to
                FROM lake.v_orders_scd2 
-              WHERE id = 2 
+              WHERE id in(2,3) 
               ORDER BY valid_from"
             ```
-            Ожидание: 2 строки. Первая: new, is_current=0. Вторая: paid, is_current=1.
-
-            **Шаг 3: DELETE id=3**
-            ```bash
-            docker exec -it pg-source psql -U postgres -d app -c \
-              "DELETE FROM public.orders WHERE id=3;"
-            ```
-            Проверка через 65с:
-            ```bash
-            docker exec -it clickhouse ch-query \
-            "SELECT id, status, is_current, is_deleted, valid_from, valid_to
-               FROM lake.v_orders_scd2
-              WHERE id = 3
-              ORDER BY valid_from"
-            ```
-            Ожидание: 2 строки. Первая: new, is_current=0, is_deleted=0. Вторая: new, is_current=1, is_deleted=1.
+            Ожидание: по 2 строки на каждую запись:
+            - Первая: new, is_current=0. Вторая: paid, is_current=1.
+            - Первая: new, is_current=0, is_deleted=0. Вторая: new, is_current=1, is_deleted=1.
 
             **Шаг 4: INSERT id=4,5,6**
             ```bash
             docker exec -it pg-source psql -U postgres -d app -c \
-              "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (4,200,10.00,'new');"
-            docker exec -it pg-source psql -U postgres -d app -c \
-              "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (5,200,10.00,'new');"
-            docker exec -it pg-source psql -U postgres -d app -c \
-              "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (6,200,10.00,'new');"
+            "INSERT INTO public.orders(id,customer_id,amount,status) 
+             VALUES (4,200,10.00,'new'),(5,200,10.00,'new'),(6,200,10.00,'new');"
             ```
             Проверка через 65с:
             ```bash
