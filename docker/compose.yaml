@@ -248,6 +248,7 @@ services:
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.8
+    container_name: clickhouse
     environment:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
@@ -261,13 +262,14 @@ services:
       - clickhouse-data:/var/lib/clickhouse
       - clickhouse-config-runtime:/etc/clickhouse-server/config.d:ro
       - ./init/clickhouse:/docker-entrypoint-initdb.d:ro
+      - ./scripts/ch-query.sh:/usr/local/bin/ch-query:ro
     depends_on:
       minio:
         condition: service_started
       clickhouse-config-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      test: ["CMD-SHELL", "ch-query --raw 'SELECT 1'"]
       interval: 5s
       timeout: 5s
       retries: 20
