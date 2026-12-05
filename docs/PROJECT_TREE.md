@@ -73,7 +73,8 @@ tree -a -I '.git|deprecated'
     ├── JIKKOU_CONFIG.md
     ├── PROJECT_TREE.md
     ├── README.md
+    ├── SMOKE_TEST.md
     └── docs.yml
 
-17 directories, 46 files
+17 directories, 47 files
 ```

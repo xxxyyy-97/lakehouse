@@ -22,6 +22,7 @@ docker compose run --rm jikkou apply --files connectors/
 ```
 > После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
 > Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~65 секунд.
+Проверка работоспособности — пошаговый [смоук-тест](docs/SMOKE_TEST.md).
 
 ## Документация
 Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml)

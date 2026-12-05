@@ -24,7 +24,8 @@ Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
 | [CONNECT_BUILD.md](./CONNECT_BUILD.md) | Сборка образа Kafka Connect с S3 sink плагином. |
 | [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | Чтение CDC журнала из MinIO через ClickHouse S3 engine. Таблицы и views создаются init-скриптами ... |
 | [CLICKHOUSE_SCD2.md](./CLICKHOUSE_SCD2.md) | SCD Type 2 поверх CDC журнала. Таблица версий, view с valid_from/valid_to, автообновление через r... |
+| [SMOKE_TEST.md](./SMOKE_TEST.md) | Пошаговый смоук-тест всего CDC pipeline: источник → Kafka → MinIO → ClickHouse SCD2. Выполнять по... |
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта s3. |
 
 ---
-*Последняя генерация: 2026-12-05 18:30*
+*Последняя генерация: 2026-12-05 19:04*
