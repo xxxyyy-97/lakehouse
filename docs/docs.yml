@@ -258,7 +258,6 @@ project:
             Стенд поднят (`docker compose up -d`), все сервисы healthy/exited(0).
             Коннекторы применены (`docker compose run --rm jikkou apply --files connectors/`).
             Подожди 1–2 минуты пока отработают init-скрипты и первый refresh MV.
-
         - type: text
           title: "Фаза 1: Проверка начального состояния"
           body: |
@@ -284,19 +283,22 @@ project:
             Ожидание: хотя бы один .json файл.
 
             **ClickHouse журнал:**
-            ```sql
-            SELECT kafka_offset, op, deleted, id, status, amount
-            FROM lake.v_orders_hist ORDER BY kafka_offset;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT kafka_offset, op, deleted, id, status, amount
+               FROM lake.v_orders_hist 
+              ORDER BY kafka_offset"
             ```
             Ожидание: 2 строки, op=R, deleted=0.
 
             **ClickHouse SCD2:**
-            ```sql
-            SELECT id, status, is_current, is_deleted, valid_from, valid_to
-            FROM lake.v_orders_scd2 ORDER BY id, valid_from;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_current, is_deleted, valid_from, valid_to
+               FROM lake.v_orders_scd2
+              ORDER BY id, valid_from"
             ```
             Ожидание: 2 строки, is_current=1, is_deleted=0, valid_to=2299-12-31.
-
         - type: text
           title: "Фаза 2: DML в разных транзакциях"
           body: |
@@ -309,8 +311,11 @@ project:
               "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (3,200,10.00,'new');"
             ```
             Проверка через 65с:
-            ```sql
-            SELECT id, status, is_current, is_deleted FROM lake.v_orders_scd2 WHERE id = 3;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_current, is_deleted
+               FROM lake.v_orders_scd2
+              WHERE id = 3"
             ```
             Ожидание: 1 строка, status=new, is_current=1, is_deleted=0.
 
@@ -320,9 +325,12 @@ project:
               "UPDATE public.orders SET status='paid', updated_at=now() WHERE id=2;"
             ```
             Проверка через 65с:
-            ```sql
-            SELECT id, status, is_current, is_deleted, valid_from, valid_to
-            FROM lake.v_orders_scd2 WHERE id = 2 ORDER BY valid_from;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_current, is_deleted, valid_from, valid_to
+               FROM lake.v_orders_scd2 
+              WHERE id = 2 
+              ORDER BY valid_from"
             ```
             Ожидание: 2 строки. Первая: new, is_current=0. Вторая: paid, is_current=1.
 
@@ -332,9 +340,12 @@ project:
               "DELETE FROM public.orders WHERE id=3;"
             ```
             Проверка через 65с:
-            ```sql
-            SELECT id, status, is_current, is_deleted, valid_from, valid_to
-            FROM lake.v_orders_scd2 WHERE id = 3 ORDER BY valid_from;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_current, is_deleted, valid_from, valid_to
+               FROM lake.v_orders_scd2
+              WHERE id = 3
+              ORDER BY valid_from"
             ```
             Ожидание: 2 строки. Первая: new, is_current=0, is_deleted=0. Вторая: new, is_current=1, is_deleted=1.
 
@@ -348,38 +359,45 @@ project:
               "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (6,200,10.00,'new');"
             ```
             Проверка через 65с:
-            ```sql
-            SELECT id, status, is_current FROM lake.v_orders_scd2
-            WHERE is_current = 1 AND is_deleted = 0 ORDER BY id;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_current
+               FROM lake.v_orders_scd2
+              WHERE is_current = 1 
+                AND is_deleted = 0 
+              ORDER BY id"
             ```
             Ожидание: 5 строк — id=1,2,4,5,6.
-
         - type: text
           title: "Фаза 3: Финальная проверка"
           body: |
             **Полная история id=2 (new → paid):**
-            ```sql
-            SELECT id, status, is_deleted, valid_from, valid_to, is_current
-            FROM lake.v_orders_scd2 WHERE id = 2 ORDER BY valid_from;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_deleted, valid_from, valid_to, is_current
+               FROM lake.v_orders_scd2 
+              WHERE id = 2 
+              ORDER BY valid_from;
             ```
 
             **Point-in-time запрос (подставь свой timestamp между шагами 1 и 2):**
-            ```sql
-            SELECT id, status, is_deleted
-            FROM lake.v_orders_scd2
-            WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
-              AND is_deleted = 0
-            ORDER BY id;
+            ```bash
+            docker exec -it clickhouse ch-query \
+            "SELECT id, status, is_deleted
+               FROM lake.v_orders_scd2
+              WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
+                AND is_deleted = 0
+              ORDER BY id"
             ```
             Ожидание: только те строки, которые были активны на указанный момент.
 
             **Количество версий в журнале vs SCD2:**
-            ```sql
-            SELECT count() AS hist_rows FROM lake.v_orders_hist;
-            SELECT count() AS scd2_rows FROM lake.v_orders_scd2;
+            ```bash
+            docker exec -it clickhouse ch-query --raw \
+            "SELECT count() AS hist_rows FROM lake.v_orders_hist FORMAT PrettyCompact;
+             SELECT count() AS scd2_rows FROM lake.v_orders_scd2 FORMAT PrettyCompact;"
             ```
             hist_rows ≥ scd2_rows (SCD2 схлопывает внутритранзакционные промежуточные состояния).
-
         - type: alert
           alert: TIP
           body: |
@@ -387,4 +405,53 @@ project:
             1. Проверь статус коннекторов: `curl -s localhost:8083/connectors?expand=status | jq '.[].status.connector.state'`
             2. Проверь файлы в MinIO UI
             3. Проверь refresh MV: `SELECT * FROM system.view_refreshes WHERE view = 'orders_versions_mv'`
-            4. Проверь логи: `docker compose logs connect --tail=50`            
+            4. Проверь логи: `docker compose logs connect --tail=50`
+
+    - item: ch_query
+      render: 55
+      file: CH_QUERY.md
+      description: |
+        Обёртка над clickhouse-client для выполнения запросов из docker exec.
+        Автоматически подставляет креды из env контейнера и добавляет FORMAT PrettyCompact.
+      content:
+        - cmd: cat
+          args: docker/scripts/ch-query.sh
+          title: Скрипт ch-query.sh
+        - type: text
+          title: Использование
+          body: |
+            Скрипт смонтирован в контейнер clickhouse как `/usr/local/bin/ch-query`.
+            Креды берутся из `$CLICKHOUSE_USER` / `$CLICKHOUSE_PASSWORD` (env контейнера).
+            **Один запрос (авто FORMAT PrettyCompact):**
+            ```bash
+            docker exec -it clickhouse ch-query 'SELECT count() FROM lake.v_orders_hist'
+            ```
+            **Несколько запросов (--raw отключает авто FORMAT):**
+            ```bash
+            docker exec -it clickhouse ch-query --raw \
+              "SELECT count() AS hist_rows FROM lake.v_orders_hist;
+               SELECT count() AS scd2_rows FROM lake.v_orders_scd2;"
+            ```
+            **Явный FORMAT (автоподстановка пропускается):**
+            ```bash
+            docker exec -it clickhouse ch-query 'SELECT * FROM lake.v_orders_scd2 FORMAT Vertical'
+            ```
+            SQL всегда в кавычках — иначе shell разобьёт на аргументы по пробелам.
+        - type: text
+          title: Healthcheck
+          body: |
+            Скрипт используется в healthcheck сервиса clickhouse:
+            ```yaml
+            healthcheck:
+              test: ["CMD-SHELL", "ch-query --raw 'SELECT 1'"]
+            ```
+        - type: alert
+          alert: WARNING
+          body: |
+            Файл должен иметь бит исполнения на хосте:
+            ```bash
+            chmod +x docker/scripts/ch-query.sh
+            git add docker/scripts/ch-query.sh
+            git update-index --chmod=+x scripts/ch-query.sh
+            ```
+            Git сохраняет бит при add.

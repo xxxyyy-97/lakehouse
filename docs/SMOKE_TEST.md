@@ -36,16 +36,20 @@ docker exec -it kafka kafka-console-consumer \
 Ожидание: хотя бы один .json файл.
 
 **ClickHouse журнал:**
-```sql
-SELECT kafka_offset, op, deleted, id, status, amount
-FROM lake.v_orders_hist ORDER BY kafka_offset;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT kafka_offset, op, deleted, id, status, amount
+   FROM lake.v_orders_hist 
+  ORDER BY kafka_offset"
 ```
 Ожидание: 2 строки, op=R, deleted=0.
 
 **ClickHouse SCD2:**
-```sql
-SELECT id, status, is_current, is_deleted, valid_from, valid_to
-FROM lake.v_orders_scd2 ORDER BY id, valid_from;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_current, is_deleted, valid_from, valid_to
+   FROM lake.v_orders_scd2
+  ORDER BY id, valid_from"
 ```
 Ожидание: 2 строки, is_current=1, is_deleted=0, valid_to=2299-12-31.
 
@@ -60,8 +64,11 @@ docker exec -it pg-source psql -U postgres -d app -c \
   "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (3,200,10.00,'new');"
 ```
 Проверка через 65с:
-```sql
-SELECT id, status, is_current, is_deleted FROM lake.v_orders_scd2 WHERE id = 3;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_current, is_deleted
+   FROM lake.v_orders_scd2
+  WHERE id = 3"
 ```
 Ожидание: 1 строка, status=new, is_current=1, is_deleted=0.
 
@@ -71,9 +78,12 @@ docker exec -it pg-source psql -U postgres -d app -c \
   "UPDATE public.orders SET status='paid', updated_at=now() WHERE id=2;"
 ```
 Проверка через 65с:
-```sql
-SELECT id, status, is_current, is_deleted, valid_from, valid_to
-FROM lake.v_orders_scd2 WHERE id = 2 ORDER BY valid_from;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_current, is_deleted, valid_from, valid_to
+   FROM lake.v_orders_scd2 
+  WHERE id = 2 
+  ORDER BY valid_from"
 ```
 Ожидание: 2 строки. Первая: new, is_current=0. Вторая: paid, is_current=1.
 
@@ -83,9 +93,12 @@ docker exec -it pg-source psql -U postgres -d app -c \
   "DELETE FROM public.orders WHERE id=3;"
 ```
 Проверка через 65с:
-```sql
-SELECT id, status, is_current, is_deleted, valid_from, valid_to
-FROM lake.v_orders_scd2 WHERE id = 3 ORDER BY valid_from;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_current, is_deleted, valid_from, valid_to
+   FROM lake.v_orders_scd2
+  WHERE id = 3
+  ORDER BY valid_from"
 ```
 Ожидание: 2 строки. Первая: new, is_current=0, is_deleted=0. Вторая: new, is_current=1, is_deleted=1.
 
@@ -99,34 +112,43 @@ docker exec -it pg-source psql -U postgres -d app -c \
   "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (6,200,10.00,'new');"
 ```
 Проверка через 65с:
-```sql
-SELECT id, status, is_current FROM lake.v_orders_scd2
-WHERE is_current = 1 AND is_deleted = 0 ORDER BY id;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_current
+   FROM lake.v_orders_scd2
+  WHERE is_current = 1 
+    AND is_deleted = 0 
+  ORDER BY id"
 ```
 Ожидание: 5 строк — id=1,2,4,5,6.
 
 ## Фаза 3: Финальная проверка
 
 **Полная история id=2 (new → paid):**
-```sql
-SELECT id, status, is_deleted, valid_from, valid_to, is_current
-FROM lake.v_orders_scd2 WHERE id = 2 ORDER BY valid_from;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_deleted, valid_from, valid_to, is_current
+   FROM lake.v_orders_scd2 
+  WHERE id = 2 
+  ORDER BY valid_from;
 ```
 
 **Point-in-time запрос (подставь свой timestamp между шагами 1 и 2):**
-```sql
-SELECT id, status, is_deleted
-FROM lake.v_orders_scd2
-WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
-  AND is_deleted = 0
-ORDER BY id;
+```bash
+docker exec -it clickhouse ch-query \
+"SELECT id, status, is_deleted
+   FROM lake.v_orders_scd2
+  WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
+    AND is_deleted = 0
+  ORDER BY id"
 ```
 Ожидание: только те строки, которые были активны на указанный момент.
 
 **Количество версий в журнале vs SCD2:**
-```sql
-SELECT count() AS hist_rows FROM lake.v_orders_hist;
-SELECT count() AS scd2_rows FROM lake.v_orders_scd2;
+```bash
+docker exec -it clickhouse ch-query --raw \
+"SELECT count() AS hist_rows FROM lake.v_orders_hist FORMAT PrettyCompact;
+ SELECT count() AS scd2_rows FROM lake.v_orders_scd2 FORMAT PrettyCompact;"
 ```
 hist_rows ≥ scd2_rows (SCD2 схлопывает внутритранзакционные промежуточные состояния).
 

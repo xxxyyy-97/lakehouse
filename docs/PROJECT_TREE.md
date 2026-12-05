@@ -57,6 +57,7 @@ tree -a -I '.git|deprecated'
 │   │   ├── application.conf
 │   │   └── contexts.json
 │   └── scripts
+│       ├── ch-query.sh
 │       ├── clickhouse-config-init.sh
 │       ├── hue-config-init.sh
 │       ├── hue-user-init.sh
@@ -65,6 +66,7 @@ tree -a -I '.git|deprecated'
 │       └── trino-init.sh
 └── docs
     ├── CDC_SOURCE_INIT.md
+    ├── CH_QUERY.md
     ├── CLICKHOUSE_CDC.md
     ├── CLICKHOUSE_SCD2.md
     ├── CONNECT_BUILD.md
@@ -76,5 +78,5 @@ tree -a -I '.git|deprecated'
     ├── SMOKE_TEST.md
     └── docs.yml
 
-17 directories, 47 files
+17 directories, 49 files
 ```
