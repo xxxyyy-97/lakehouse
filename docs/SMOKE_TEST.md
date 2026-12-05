@@ -14,7 +14,7 @@ descripton:
 
 ## Фаза 1: Проверка начального состояния
 
-В источнике из коробки 2 записи (из [02-table-orders.sql](init/source/02-table-orders.sql)).
+В источнике из коробки 2 записи (из [02-table-orders.sql](../docker/init/source/02-table-orders.sql)).
 
 **Источник:**
 ```bash
