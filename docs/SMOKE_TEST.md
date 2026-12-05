@@ -84,7 +84,7 @@ docker exec -it clickhouse ch-query \
 "SELECT id, status, is_current, is_deleted, valid_from, valid_to
    FROM lake.v_orders_scd2 
   WHERE id in(2,3) 
-  ORDER BY valid_from"
+  ORDER BY id, valid_from"
 ```
 Ожидание: по 2 строки на каждую запись:
 - Первая: new, is_current=0. Вторая: paid, is_current=1.
