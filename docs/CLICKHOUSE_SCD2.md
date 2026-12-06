@@ -90,3 +90,4 @@ SELECT * FROM lake.v_orders_scd2
 WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
   AND is_deleted = 0;
 ```
+[SMOKE_TEST](static/SMOKE_TEST.md)
