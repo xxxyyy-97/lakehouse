@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/SMOKE_TEST.md
-descripton:
+path: ~/projects/lakehouse/docs/SMOKE_TEST.md
+description:
 Пошаговый смоук-тест всего CDC pipeline: источник → Kafka → MinIO → ClickHouse SCD2.
 Выполнять после поднятия стенда и применения коннекторов.
 
@@ -42,7 +42,7 @@ docker exec -it clickhouse ch-query \
    FROM lake.v_orders_hist 
   ORDER BY kafka_offset"
 ```
-Ожидание: 2 строки, op=R, deleted=0.
+Ожидание: 10 строк "из коробки", op=R, deleted=0.
 
 **ClickHouse SCD2:**
 ```bash
@@ -51,24 +51,24 @@ docker exec -it clickhouse ch-query \
    FROM lake.v_orders_scd2
   ORDER BY id, valid_from"
 ```
-Ожидание: 2 строки, is_current=1, is_deleted=0, valid_to=2299-12-31.
+Ожидание: 10 строк "из коробки", is_current=1, is_deleted=0, valid_to=2299-12-31.
 
 ## Фаза 2: DML в разных транзакциях
 
-Каждый шаг — отдельная транзакция. После каждого шага жди **~65 секунд**
-(5s ротация S3 sink + 60s refresh MV), затем проверяй результат.
+Каждый шаг — отдельная транзакция. После каждого шага жди **~10 секунд**
+(5s ротация S3 sink + 2s refresh MV), затем проверяй результат.
 
-**Шаг 1: INSERT id=3**
+**Шаг 1: INSERT id=11**
 ```bash
 docker exec -it pg-source psql -U postgres -d app -c \
-  "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (3,200,10.00,'new');"
+  "INSERT INTO public.orders(id,customer_id,amount,status) VALUES (11,200,10.00,'new');"
 ```
-Проверка через 65с:
+Проверка через 10с:
 ```bash
 docker exec -it clickhouse ch-query \
 "SELECT id, status, is_current, is_deleted
    FROM lake.v_orders_scd2
-  WHERE id = 3"
+  WHERE id = 11"
 ```
 Ожидание: 1 строка, status=new, is_current=1, is_deleted=0.
 
@@ -78,7 +78,7 @@ docker exec -it pg-source psql -U postgres -d app -c \
 "UPDATE public.orders SET status='paid', updated_at=now() WHERE id=2;
  DELETE FROM public.orders WHERE id=3;"
 ```
-Проверка через 65с:
+Проверка через 10с:
 ```bash
 docker exec -it clickhouse ch-query \
 "SELECT id, status, is_current, is_deleted, valid_from, valid_to
@@ -90,13 +90,13 @@ docker exec -it clickhouse ch-query \
 - Первая: new, is_current=0. Вторая: paid, is_current=1.
 - Первая: new, is_current=0, is_deleted=0. Вторая: new, is_current=1, is_deleted=1.
 
-**Шаг 4: INSERT id=4,5,6**
+**Шаг 3: INSERT id=12,13,14**
 ```bash
 docker exec -it pg-source psql -U postgres -d app -c \
 "INSERT INTO public.orders(id,customer_id,amount,status) 
- VALUES (4,200,10.00,'new'),(5,200,10.00,'new'),(6,200,10.00,'new');"
+ VALUES (12,200,10.00,'new'),(13,200,10.00,'new'),(14,200,10.00,'new');"
 ```
-Проверка через 65с:
+Проверка через 10с:
 ```bash
 docker exec -it clickhouse ch-query \
 "SELECT id, status, is_current
@@ -105,7 +105,7 @@ docker exec -it clickhouse ch-query \
     AND is_deleted = 0 
   ORDER BY id"
 ```
-Ожидание: 5 строк — id=1,2,4,5,6.
+Ожидание: все строки из источника.
 
 ## Фаза 3: Финальная проверка
 
@@ -115,7 +115,7 @@ docker exec -it clickhouse ch-query \
 "SELECT id, status, is_deleted, valid_from, valid_to, is_current
    FROM lake.v_orders_scd2 
   WHERE id = 2 
-  ORDER BY valid_from;
+  ORDER BY valid_from";
 ```
 
 **Point-in-time запрос (подставь свой timestamp между шагами 1 и 2):**

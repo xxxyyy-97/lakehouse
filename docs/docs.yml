@@ -1,10 +1,10 @@
 version: "1.0"
 project:
-  title: тестовый проект s3
-  path: ~/projects/s3
+  title: Lakehouse + CDC Stack
+  path: ~/projects/lakehouse
   docs: docs
   readme:
-    title: Архитектура и инфраструктура s3
+    title: Архитектура и инфраструктура lakehouse
     intro: |
       Этот набор документов предоставляет полный технический контекст системы
       Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
@@ -20,7 +20,7 @@ project:
       render: 99
       file: PROJECT_TREE.md
       description: >
-        в этом файле сохранена структура проекта s3.
+        в этом файле сохранена структура проекта lakehouse.
       content:
         - cmd: tree
           args:
@@ -105,13 +105,22 @@ project:
             | meta | InsertField$Value | Добавляет kafka_offset и kafka_partition |
             | rename | ReplaceField$Value | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
 
+            Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
+
+            | SMT     | Класс                 | Назначение |
+            |---------|-----------------------|---|
+            | unwrap  | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
+            | meta    | InsertField$Value     | Добавляет kafka_offset и kafka_partition |
+            | ts      | InsertField$Value     | Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms) |
+            | rename  | ReplaceField$Value    | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
+
             Результат: плоская запись с бизнес-полями + метаданными CDC + координатами Kafka.
             Формат вывода: NDJSON (`JsonFormat`, `json.decimal.format: NUMERIC`).
         - type: alert
           alert: IMPORTANT
           body: |
-            `flush.size: 10` и `rotate.schedule.interval.ms: 5000` настроены для стенда.
-            Для продакшена увеличьте до 1000/60000 соответственно.
+            `flush.size: 10` и `rotate.schedule.interval.ms: 2000` настроены для стенда.
+            Для продакшена увеличьте до 30000/60000 соответственно.
 
     - item: cdc_source_init
       render: 30
@@ -224,12 +233,12 @@ project:
         - type: text
           body: |
             Цепочка автоматического обновления:
-            PG commit → Debezium → Kafka → S3 sink (≤5s) → orders_hist (S3 engine)
-            → v_orders_hist (VIEW) → orders_versions_mv (REFRESH EVERY 1 MINUTE APPEND)
+            PG commit → Debezium → Kafka → S3 sink (≤2s) → orders_hist (S3 engine)
+            → v_orders_hist (VIEW) → orders_versions_mv (REFRESH EVERY 2 SECOND APPEND)
             → orders_versions (ReplacingMergeTree) → v_orders_scd2 (VIEW FINAL + lead)
 
-            Максимальная задержка от коммита до SCD2: ~65 секунд.
-            Ручное вмешательство не требуется первоначального создания объектов.
+            Максимальная задержка от коммита до SCD2: ~5 секунд.
+            Ручное вмешательство не требуется для первоначального создания объектов.
 
             Интервалы закрытые `[valid_from, valid_to]` благодаря `lead(valid_from - 1ms)`.
             BETWEEN работает без дублей на границах. Sentinel: 2299-12-31 (лимит DateTime64(3) в CH 25.8).

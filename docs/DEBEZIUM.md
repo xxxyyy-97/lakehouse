@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/DEBEZIUM.md
-descripton:
+path: ~/projects/lakehouse/docs/DEBEZIUM.md
+description:
 Конфигурация Debezium source и S3 sink коннекторов.
 Манифесты управляются через jikkou.
 
@@ -81,12 +81,13 @@ spec:
     # --- insert only: ничего не перезаписываем и не удаляем ---
     behavior.on.null.values: "ignore"
     flush.size: "10" # Пакет ждет 10 записей на отправку
-    rotate.schedule.interval.ms: "5000" # Пакет ждет 5 секунд  на отправку
+    rotate.schedule.interval.ms: "2000" # Пакет ждет 2 секунды  на отправку
     timezone: "UTC"
     s3.part.size: "5242880"
 
     # --- ЦЕПОЧКА SMT ПЕРЕНЕСЕНА ДОСЛОВНО ИЗ pg-orders-sink.yaml ---
-    transforms: "unwrap,meta,rename"
+    # transforms: "unwrap,meta,rename"
+    transforms: "unwrap,meta,ts,rename"
 
     transforms.unwrap.type: "io.debezium.transforms.ExtractNewRecordState"
     transforms.unwrap.delete.tombstone.handling.mode: "rewrite"
@@ -95,6 +96,10 @@ spec:
     transforms.meta.type: "org.apache.kafka.connect.transforms.InsertField$Value"
     transforms.meta.offset.field: "kafka_offset"
     transforms.meta.partition.field: "kafka_partition"
+
+    # НОВОЕ: время обработки записи sink-воркером, в миллисекундах epoch
+    transforms.ts.type: "org.apache.kafka.connect.transforms.InsertField$Value"
+    transforms.ts.timestamp.field: "kafka_ts_ms"
 
     transforms.rename.type: "org.apache.kafka.connect.transforms.ReplaceField$Value"
     transforms.rename.renames: "__op:op_raw,__source_lsn:src_lsn,__source_ts_ms:commit_ts_ms,__source_txId:src_xid,__deleted:is_deleted"
@@ -113,9 +118,18 @@ spec:
 | meta | InsertField$Value | Добавляет kafka_offset и kafka_partition |
 | rename | ReplaceField$Value | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
 
+Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
+
+| SMT     | Класс                 | Назначение |
+|---------|-----------------------|---|
+| unwrap  | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
+| meta    | InsertField$Value     | Добавляет kafka_offset и kafka_partition |
+| ts      | InsertField$Value     | Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms) |
+| rename  | ReplaceField$Value    | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
+
 Результат: плоская запись с бизнес-полями + метаданными CDC + координатами Kafka.
 Формат вывода: NDJSON (`JsonFormat`, `json.decimal.format: NUMERIC`).
 
 > [!IMPORTANT]
-> `flush.size: 10` и `rotate.schedule.interval.ms: 5000` настроены для стенда.
-> Для продакшена увеличьте до 1000/60000 соответственно.
+> `flush.size: 10` и `rotate.schedule.interval.ms: 2000` настроены для стенда.
+> Для продакшена увеличьте до 30000/60000 соответственно.

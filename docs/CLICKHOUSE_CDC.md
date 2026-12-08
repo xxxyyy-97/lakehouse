@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/CLICKHOUSE_CDC.md
-descripton:
+path: ~/projects/lakehouse/docs/CLICKHOUSE_CDC.md
+description:
 Чтение CDC журнала из MinIO через ClickHouse S3 engine.
 Таблицы и views создаются init-скриптами при старте ClickHouse.
 
@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS lake.orders_hist
     customer_id     Nullable(Int64),
     amount          Nullable(Decimal(12,2)),
     status          Nullable(String),
-    updated_at      Nullable(String)
+    updated_at      Nullable(String),
+    kafka_ts_ms     Nullable(Int64)   -- время извлечения из Kafka sink-воркером (epoch ms)
 )
 ENGINE = S3('http://minio:9000/warehouse/cdc/orders_hist/app.public.orders/partition=*/*.json', 'JSONEachRow')
 SETTINGS use_hive_partitioning = 0;
@@ -65,7 +66,10 @@ CREATE VIEW IF NOT EXISTS lake.v_orders_hist AS
 SELECT *,
     multiIf(op_raw='u','U',op_raw='d','D',op_raw='r','R','I') AS op,
     if(coalesce(is_deleted,'false')='true',1,0) AS deleted,
-    fromUnixTimestamp64Milli(coalesce(commit_ts_ms,0)) AS commit_ts
+    fromUnixTimestamp64Milli(coalesce(commit_ts_ms,0)) AS commit_ts,
+    fromUnixTimestamp64Milli(coalesce(kafka_ts_ms,0)) AS kafka_ts,
+    `_time` s3_ts,
+    `_file` s3_file
 FROM lake.orders_hist;
 
 CREATE VIEW IF NOT EXISTS lake.v_orders_current AS

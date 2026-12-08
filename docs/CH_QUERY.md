@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/CH_QUERY.md
-descripton:
+path: ~/projects/lakehouse/docs/CH_QUERY.md
+description:
 Обёртка над clickhouse-client для выполнения запросов из docker exec.
 Автоматически подставляет креды из env контейнера и добавляет FORMAT PrettyCompact.
 

@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/INFRASTRUCTURE.md
-descripton:
+path: ~/projects/lakehouse/docs/INFRASTRUCTURE.md
+description:
 в этом файле раскрыта инфраструктура проекта.
 
 
@@ -26,13 +26,28 @@ descripton:
 cat docker/compose.yaml
 ```
 ```yaml
-name: s3-iceberg
+name: lakehouse
+
+x-render-image: &render-image
+  image: lakehouse/render:local
+  build:
+    context: .
+    dockerfile: build/Dockerfile.render
 
 services:
   source:
     image: postgres:17
     container_name: pg-source
-    command: ["postgres","-c","wal_level=logical","-c","max_wal_senders=10","-c","max_replication_slots=10"]
+    command:
+      [
+        "postgres",
+        "-c",
+        "wal_level=logical",
+        "-c",
+        "max_wal_senders=10",
+        "-c",
+        "max_replication_slots=10",
+      ]
     environment:
       POSTGRES_USER: ${SOURCE_DB_USER}
       POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
@@ -44,8 +59,9 @@ services:
       - ./init/source:/docker-entrypoint-initdb.d
       - source-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
-      interval: 5s
+      test:
+        ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
+      interval: 2s
       timeout: 5s
       retries: 10
 
@@ -73,9 +89,13 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1"]
-      interval: 10s
-      timeout: 10s
+      test:
+        [
+          "CMD-SHELL",
+          "kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1",
+        ]
+      interval: 2s
+      timeout: 5s
       retries: 15
     restart: unless-stopped
 
@@ -129,14 +149,19 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connector-plugins >/dev/null"]
-      interval: 10s
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://localhost:8083/connector-plugins >/dev/null",
+        ]
+      interval: 2s
       timeout: 5s
       retries: 15
     restart: unless-stopped
 
   minio:
     image: bitnamilegacy/minio
+    container_name: minio
     user: root
     command: server /data --console-address ":9001"
     environment:
@@ -150,8 +175,45 @@ services:
       - minio-data:/data
     restart: unless-stopped
 
+  hue-config-init:
+    <<: *render-image
+    container_name: hue-config-init
+    env_file:
+      - .env
+    volumes:
+      - ./etc/hue:/templates:ro
+      - ./scripts/hue-config-init.sh:/scripts/init.sh:ro
+      - hue-config-runtime:/usr/share/hue/desktop/conf
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
+    restart: "no"
+
+  trino-config-init:
+    <<: *render-image
+    container_name: trino-config-init
+    env_file:
+      - .env
+    volumes:
+      - ./etc/trino/catalog:/templates:ro
+      - ./scripts/trino-config-init.sh:/scripts/init.sh:ro
+      - trino-catalog-runtime:/etc/trino/catalog
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
+    restart: "no"
+
+  clickhouse-config-init:
+    <<: *render-image
+    container_name: clickhouse-config-init
+    env_file:
+      - .env
+    volumes:
+      - ./etc/clickhouse:/templates:ro
+      - ./scripts/clickhouse-config-init.sh:/scripts/init.sh:ro
+      - clickhouse-config-runtime:/etc/clickhouse-server/config.d
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
+    restart: "no"
+
   minio-init:
     image: bitnamilegacy/minio
+    container_name: minio-init
     depends_on:
       - minio
     environment:
@@ -165,6 +227,7 @@ services:
   # PostgreSQL нужен для JDBC Iceberg catalog в Trino
   iceberg-db:
     image: postgres:17
+    container_name: iceberg-db
     environment:
       POSTGRES_DB: ${TRINO_POSTGRES_DB}
       POSTGRES_USER: ${TRINO_POSTGRES_USER}
@@ -177,35 +240,14 @@ services:
       - ./init/iceberg:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
+      interval: 2s
       timeout: 5s
       retries: 20
     restart: unless-stopped
 
-  hue-config-init:
-    image: alpine:3.20
-    env_file:
-      - .env
-    volumes:
-      - ./etc/hue:/templates:ro
-      - ./scripts/hue-config-init.sh:/scripts/init.sh:ro
-      - hue-config-runtime:/usr/share/hue/desktop/conf
-    entrypoint: ["/bin/sh", "/scripts/init.sh"]
-    restart: "no"
-
-  trino-config-init:
-    image: alpine:3.20
-    env_file:
-      - .env
-    volumes:
-      - ./etc/trino/catalog:/templates:ro
-      - ./scripts/trino-config-init.sh:/scripts/init.sh:ro
-      - trino-catalog-runtime:/etc/trino/catalog
-    entrypoint: ["/bin/sh", "/scripts/init.sh"]
-    restart: "no"   
-
   trino:
     image: trinodb/trino:latest
+    container_name: trino
     depends_on:
       iceberg-db:
         condition: service_healthy
@@ -221,6 +263,7 @@ services:
 
   trino-init:
     image: trinodb/trino:latest
+    container_name: trino-init
     depends_on:
       trino:
         condition: service_started
@@ -234,6 +277,7 @@ services:
 
   hue:
     image: gethue/hue:latest
+    container_name: hue
     depends_on:
       trino:
         condition: service_started
@@ -248,6 +292,7 @@ services:
 
   hue-user-init:
     image: gethue/hue:latest
+    container_name: hue-user-init
     env_file:
       - .env
     environment:
@@ -263,17 +308,6 @@ services:
     entrypoint: ["/bin/bash", "/scripts/init.sh"]
     restart: "no"
 
-  clickhouse-config-init:
-    image: alpine:3.20
-    env_file:
-      - .env
-    volumes:
-      - ./etc/clickhouse:/templates:ro
-      - ./scripts/clickhouse-config-init.sh:/scripts/init.sh:ro
-      - clickhouse-config-runtime:/etc/clickhouse-server/config.d
-    entrypoint: ["/bin/sh", "/scripts/init.sh"]
-    restart: "no"
-
   clickhouse:
     image: clickhouse/clickhouse-server:25.8
     container_name: clickhouse
@@ -284,8 +318,8 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
       CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
     ports:
-      - "8123:8123"     # HTTP (DBeaver, curl)
-      - "9002:9000"     # native TCP; хостовый 9000 занят MinIO!
+      - "8123:8123" # HTTP (DBeaver, curl)
+      - "9002:9000" # native TCP; хостовый 9000 занят MinIO!
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - clickhouse-config-runtime:/etc/clickhouse-server/config.d:ro
@@ -298,7 +332,7 @@ services:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "ch-query --raw 'SELECT 1'"]
-      interval: 5s
+      interval: 2s
       timeout: 5s
       retries: 20
     ulimits:
@@ -306,10 +340,11 @@ services:
         soft: 262144
         hard: 262144
     restart: unless-stopped
-  
+
   jikkou:
     image: streamthoughts/jikkou:latest
-    profiles: ["tools"]              # не стартует при обычном up -d
+    container_name: jikkou
+    profiles: ["tools"] # не стартует при обычном up -d
     depends_on:
       connect:
         condition: service_healthy

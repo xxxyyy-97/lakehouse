@@ -1,4 +1,4 @@
-# Архитектура и инфраструктура s3
+# Архитектура и инфраструктура lakehouse
 
 > [!CAUTION]
 > Все файлы в этом каталоге сгенерированы автоматически.
@@ -25,7 +25,7 @@ Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
 | [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | Чтение CDC журнала из MinIO через ClickHouse S3 engine. Таблицы и views создаются init-скриптами ... |
 | [CLICKHOUSE_SCD2.md](./CLICKHOUSE_SCD2.md) | SCD Type 2 поверх CDC журнала. Таблица версий, view с valid_from/valid_to, автообновление через r... |
 | [CH_QUERY.md](./CH_QUERY.md) | Обёртка над clickhouse-client для выполнения запросов из docker exec. Автоматически подставляет к... |
-| [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта s3. |
+| [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта lakehouse. |
 
 ---
-*Последняя генерация: 2026-12-06 21:08*
+*Последняя генерация: 2026-12-09 00:38*

@@ -1,6 +1,6 @@
-path: ~/projects/s3/docs/PROJECT_TREE.md
-descripton:
-в этом файле сохранена структура проекта s3.
+path: ~/projects/lakehouse/docs/PROJECT_TREE.md
+description:
+в этом файле сохранена структура проекта lakehouse.
 
 
 ----------
@@ -22,7 +22,8 @@ tree -a -I '.git|deprecated'
 │   ├── .env
 │   ├── .env.example
 │   ├── build
-│   │   └── Dockerfile.connect
+│   │   ├── Dockerfile.connect
+│   │   └── Dockerfile.render
 │   ├── compose.yaml
 │   ├── etc
 │   │   ├── clickhouse
@@ -62,6 +63,7 @@ tree -a -I '.git|deprecated'
 │       ├── hue-config-init.sh
 │       ├── hue-user-init.sh
 │       ├── minio-init.sh
+│       ├── render.sh
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
 └── docs
@@ -79,5 +81,5 @@ tree -a -I '.git|deprecated'
     └── static
         └── SMOKE_TEST.md
 
-18 directories, 49 files
+18 directories, 51 files
 ```

@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/JIKKOU_CONFIG.md
-descripton:
+path: ~/projects/lakehouse/docs/JIKKOU_CONFIG.md
+description:
 Конфигурация jikkou: контексты и подключение к Kafka Connect.
 
 

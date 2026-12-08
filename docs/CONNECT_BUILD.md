@@ -1,5 +1,5 @@
-path: ~/projects/s3/docs/CONNECT_BUILD.md
-descripton:
+path: ~/projects/lakehouse/docs/CONNECT_BUILD.md
+description:
 Сборка образа Kafka Connect с S3 sink плагином.
 
 
