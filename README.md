@@ -1,14 +1,27 @@
-# S3 Lakehouse + CDC Stack
+# Lakehouse + CDC Stack
 
 Локальный Docker-стенд: MinIO (S3) + Iceberg/Parquet через Trino, ClickHouse, Hue.
-CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал).
+CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал) → SCD2-витрина в ClickHouse.
 
 Предназначен для разработки и экспериментов, не для production.
+
+## Стек
+
+| Слой      | Технологии |
+|-----------|------------|
+| Source    | PostgreSQL 17 (logical decoding, pgoutput) |
+| CDC       | Debezium 3.0 + Kafka Connect S3 sink (NDJSON) |
+| Брокер    | Kafka 7.7.1 (KRaft) |
+| Хранилище | MinIO (S3), insert-only журнал в NDJSON |
+| Lakehouse | Apache Iceberg (JDBC catalog) + Parquet, запросы через Trino |
+| Serving   | ClickHouse: S3 engine над журналом, SCD2 на refreshable MV |
+| GitOps    | jikkou — декларативное применение коннекторов |
+| UI        | Hue, Kafka UI, DBeaver |
 
 ## Быстрый старт
 
 ```bash
-cd s3/docker
+cd docker
 cp .env.example .env        # заполни пароли
 docker compose up -d         # поднять все сервисы
 ```
@@ -21,12 +34,12 @@ docker compose ps            # все healthy / exited (0)
 docker compose run --rm jikkou apply --files connectors/
 ```
 > После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
-> Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~65 секунд.
+> Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~5 секунд.
 
-Проверка работоспособности — пошаговый [смоук-тест](docs/SMOKE_TEST.md).
+Проверка работоспособности — пошаговый [смоук-тест](docs/static/SMOKE_TEST.md).
 
 ## Документация
-Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml)
+Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml) инструментом [https://github.com/xxxyyy-97/docs-gen](https://github.com/xxxyyy-97/docs-gen).
 
 ## Сервисы
 Подробную таблицу образов и портов смотрите в [docs/INFRASTRUCTURE.md#состав-стенда](docs/INFRASTRUCTURE.md#состав-стенда).
@@ -50,7 +63,7 @@ SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1;        -- текущее 
 SELECT * FROM lake.v_orders_scd2                              -- история версий
 WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to;
 ```
-SCD2 обновляется автоматически каждую минуту после применения коннекторов.
+SCD2 обновляется автоматически (refresh MV каждые 2 секунды) после применения коннекторов.
 Подробности:
 - [docs/CLICKHOUSE_CDC.md](docs/CLICKHOUSE_CDC.md)
 - [docs/CLICKHOUSE_SCD2.md](docs/CLICKHOUSE_SCD2.md)
