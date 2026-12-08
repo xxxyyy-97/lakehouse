@@ -33,7 +33,7 @@ spec:
     # --- insert only: ничего не перезаписываем и не удаляем ---
     behavior.on.null.values: "ignore"
     flush.size: "10" # Пакет ждет 10 записей на отправку
-    rotate.schedule.interval.ms: "5000" # Пакет ждет 5 секунд  на отправку
+    rotate.schedule.interval.ms: "2000" # Пакет ждет 5 секунд  на отправку
     timezone: "UTC"
     s3.part.size: "5242880"
 

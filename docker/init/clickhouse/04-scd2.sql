@@ -45,7 +45,7 @@ FROM lake.orders_versions FINAL;
 
 -- Автообновление: каждую минуту дописывает новые версии из CDC журнала
 CREATE MATERIALIZED VIEW IF NOT EXISTS lake.orders_versions_mv
-REFRESH EVERY 5 SECOND APPEND TO lake.orders_versions AS
+REFRESH EVERY 2 SECOND APPEND TO lake.orders_versions AS
 SELECT 
     id, 
     customer_id,

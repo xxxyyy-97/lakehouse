@@ -4,7 +4,16 @@ services:
   source:
     image: postgres:17
     container_name: pg-source
-    command: ["postgres","-c","wal_level=logical","-c","max_wal_senders=10","-c","max_replication_slots=10"]
+    command:
+      [
+        "postgres",
+        "-c",
+        "wal_level=logical",
+        "-c",
+        "max_wal_senders=10",
+        "-c",
+        "max_replication_slots=10",
+      ]
     environment:
       POSTGRES_USER: ${SOURCE_DB_USER}
       POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD}
@@ -16,7 +25,8 @@ services:
       - ./init/source:/docker-entrypoint-initdb.d
       - source-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
+      test:
+        ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER} -d ${SOURCE_DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -45,7 +55,11 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1"]
+      test:
+        [
+          "CMD-SHELL",
+          "kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1",
+        ]
       interval: 10s
       timeout: 10s
       retries: 15
@@ -101,7 +115,11 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connector-plugins >/dev/null"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://localhost:8083/connector-plugins >/dev/null",
+        ]
       interval: 10s
       timeout: 5s
       retries: 15
@@ -174,7 +192,7 @@ services:
       - ./scripts/trino-config-init.sh:/scripts/init.sh:ro
       - trino-catalog-runtime:/etc/trino/catalog
     entrypoint: ["/bin/sh", "/scripts/init.sh"]
-    restart: "no"   
+    restart: "no"
 
   trino:
     image: trinodb/trino:latest
@@ -256,8 +274,8 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
       CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
     ports:
-      - "8123:8123"     # HTTP (DBeaver, curl)
-      - "9002:9000"     # native TCP; хостовый 9000 занят MinIO!
+      - "8123:8123" # HTTP (DBeaver, curl)
+      - "9002:9000" # native TCP; хостовый 9000 занят MinIO!
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - clickhouse-config-runtime:/etc/clickhouse-server/config.d:ro
@@ -278,10 +296,10 @@ services:
         soft: 262144
         hard: 262144
     restart: unless-stopped
-  
+
   jikkou:
     image: streamthoughts/jikkou:latest
-    profiles: ["tools"]              # не стартует при обычном up -d
+    profiles: ["tools"] # не стартует при обычном up -d
     depends_on:
       connect:
         condition: service_healthy
