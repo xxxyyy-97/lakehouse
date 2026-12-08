@@ -47,21 +47,22 @@ FROM lake.orders_versions FINAL;
 CREATE MATERIALIZED VIEW IF NOT EXISTS lake.orders_versions_mv
 REFRESH EVERY 2 SECOND APPEND TO lake.orders_versions AS
 SELECT 
-    id, 
-    customer_id,
-    amount,
-    status,
-    updated_at,
-    deleted AS is_deleted, 
-    commit_ts AS valid_from, 
-    src_lsn,
-    src_xid,
-    kafka_partition,
-    kafka_offset,
-    kafka_ts,
-    s3_ts,
-    s3_file,
-    now64(3) AS ingest_ts
-FROM lake.v_orders_hist
-WHERE op IN ('I', 'U', 'D', 'R')
-ORDER BY id, kafka_offset;
+        id, 
+        customer_id,
+        amount,
+        status,
+        updated_at,
+        deleted AS is_deleted, 
+        commit_ts AS valid_from, 
+        src_lsn,
+        src_xid,
+        kafka_partition,
+        kafka_offset,
+        kafka_ts,
+        s3_ts,
+        s3_file,
+        now64(3) AS ingest_ts
+  FROM  lake.v_orders_hist
+ WHERE  kafka_offset > (SELECT coalesce(max(kafka_offset), -1) FROM lake.orders_versions)
+   AND  op IN ('I', 'U', 'D', 'R')
+ ORDER  BY id, kafka_offset;
