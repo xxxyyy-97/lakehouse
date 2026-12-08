@@ -1,0 +1,4 @@
+FROM alpine:3.20
+COPY scripts/render.sh /usr/local/bin/render.sh
+# RUN chmod +x /usr/local/bin/render.sh
+
