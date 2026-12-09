@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
+set -a
+[ -f .env ] && . ./.env   # при запуске из docker/; из корня — . docker/.env
+set +a
+
 FAILED=0
 
 fail() { echo "FAIL: $1"; FAILED=1; }
@@ -22,24 +26,34 @@ for c in trino-config-init hue-config-init clickhouse-config-init minio-init; do
   [ "$state" = "exited/0" ] && ok "$c" || fail "$c: $state"
 done
 
-echo "== 2. Trino: рендер каталогов и живой запрос =="
+
+
+echo "== 2. Trino: каталоги и живой запрос =="
 if poll_http "Trino" "http://localhost:8080/v1/info"; then
-  catalogs=$(docker exec trino trino --execute 'SHOW CATALOGS' 2>/dev/null || true)
-  echo "$catalogs" | grep -qi iceberg \
-    && ok "Каталог iceberg присутствует" \
-    || fail "Каталога iceberg нет. SHOW CATALOGS: $catalogs"
+  catalogs=""
+  for _ in $(seq 1 60); do
+    catalogs=$(docker exec trino trino --execute 'SHOW CATALOGS' 2>&1) \
+      && [ -n "$catalogs" ] && break
+    sleep 5
+  done
+  echo "SHOW CATALOGS: $catalogs"
+  for cat in ${EXPECTED_CATALOGS:-hive iceberg system}; do
+    echo "$catalogs" | grep -qw "$cat" \
+      && ok "Каталог $cat присутствует" \
+      || fail "Каталога $cat нет"
+  done
 fi
 
 echo "== 3. ClickHouse =="
 if poll_http "ClickHouse HTTP" "http://localhost:8123/ping"; then
-  [ "$(curl -s 'http://localhost:8123/?user=smoke_ch&password=smoke_ch_pass' --data 'SELECT 1')" = "1" ] \
+  [ "$(curl -s "http://localhost:8123/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" --data 'SELECT 1')" = "1" ] \
     && ok "SELECT 1" || fail "SELECT 1 не вернул 1"
 fi
 
 echo "== 4. Kafka Connect =="
 if poll_http "Connect REST" "http://localhost:8083/connector-plugins"; then
   plugins=$(curl -s http://localhost:8083/connector-plugins)
-  echo "$plugins" | grep -q "DebeziumPostgresConnector" \
+  echo "$plugins" | grep -q "PostgresConnector" \
     && ok "Debezium Postgres в списке плагинов" \
     || fail "Debezium Postgres не найден: $plugins"
 fi
