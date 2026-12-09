@@ -40,7 +40,7 @@ jobs:
           HUE_ADMIN_EMAIL=admin@smoke.local
           CLICKHOUSE_USER=smoke_ch
           CLICKHOUSE_PASSWORD=smoke_ch_pass
-          CLICKHOUSE_DB=smoke
+          CLICKHOUSE_DB=lake
           EOF
 
       - name: Start stack from scratch
