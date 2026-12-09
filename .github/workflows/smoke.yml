@@ -1,0 +1,53 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env (значения только для smoke, не продовые)
+        run: |
+          cat > .env <<'EOF'
+          SOURCE_DB_USER=smoke_user
+          SOURCE_DB_PASSWORD=smoke_pass
+          SOURCE_DB_NAME=smoke_db
+          SOURCE_DB_PORT=5432
+          SOURCE_DEBEZIUM_USER=smoke_debezium
+          SOURCE_DEBEZIUM_PASSWORD=smoke_debezium_pass
+          KAFKA_CLUSTER_ID=5L6g3nShT-eMCtK--X86sw
+          MINIO_ROOT_USER=smoke_minio
+          MINIO_ROOT_PASSWORD=smoke_minio_pass
+          MINIO_DEFAULT_BUCKETS=warehouse
+          TRINO_POSTGRES_DB=iceberg_smoke
+          TRINO_POSTGRES_USER=iceberg_user
+          TRINO_POSTGRES_PASSWORD=iceberg_pass
+          HUE_DB_USER=hue_user
+          HUE_DB_PASSWORD=hue_pass
+          HUE_DB_NAME=hue_smoke
+          HUE_ADMIN_USER=admin
+          HUE_ADMIN_PASSWORD=smoke_admin_pass
+          HUE_ADMIN_EMAIL=admin@smoke.local
+          CLICKHOUSE_USER=smoke_ch
+          CLICKHOUSE_PASSWORD=smoke_ch_pass
+          CLICKHOUSE_DB=smoke
+          EOF
+
+      - name: Start stack from scratch
+        run: |
+          docker compose down -v --remove-orphans || true
+          docker compose up -d
+
+      - name: Smoke checks
+        run: bash scripts/smoke.sh
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
