@@ -1,5 +1,7 @@
 # Lakehouse + CDC Stack
 
+![smoke](https://github.com/xxxyyy-97/lakehouse/actions/workflows/smoke.yml/badge.svg)
+
 Локальный Docker-стенд: MinIO (S3) + Iceberg/Parquet через Trino, ClickHouse, Hue.
 CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал) → SCD2-витрина в ClickHouse.
 
@@ -36,7 +38,9 @@ docker compose run --rm jikkou apply --files connectors/
 > После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
 > Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~5 секунд.
 
-Проверка работоспособности — пошаговый [смоук-тест](docs/static/SMOKE_TEST.md).
+Проверка работоспособности — автоматизированный [смоук-тест](docs/SMOKE_TEST.md).
+(`scripts/smoke-checks.sh` + `scripts/smoke-e2e.sh`), гоняется в CI
+([.github/workflows/smoke.yml](.github/workflows/smoke.yml)).
 
 ## Документация
 Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml) инструментом [https://github.com/xxxyyy-97/docs-gen](https://github.com/xxxyyy-97/docs-gen).
@@ -58,10 +62,12 @@ Host: `localhost`, Port: `8080`, User: любое, Password: пусто, Schema:
 
 ### CDC журнал в ClickHouse
 ```bash
-SELECT * FROM lake.v_orders_hist ORDER BY kafka_offset;       -- сырой журнал
-SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1;        -- текущее состояние (SCD2)
-SELECT * FROM lake.v_orders_scd2                              -- история версий
-WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to;
+SELECT * FROM lake.v_orders_scd2
+WHERE is_current = 1 AND is_deleted = 0;                      -- текущее состояние (SCD2)
+
+SELECT * FROM lake.v_orders_scd2                              -- активные строки на момент времени
+WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to
+  AND is_deleted = 0;
 ```
 SCD2 обновляется автоматически (refresh MV каждые 2 секунды) после применения коннекторов.
 Подробности:

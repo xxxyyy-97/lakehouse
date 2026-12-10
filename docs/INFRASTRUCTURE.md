@@ -5,6 +5,25 @@ description:
 
 ----------
 
+## Как ходят данные
+
+Два независимых потребителя одного источника.
+
+CDC-путь (транзакционная витрина):
+PG (logical replication) → Debezium (source-коннектор)
+→ Kafka topic app.public.orders → S3 sink → MinIO
+(NDJSON-журнал cdc/orders_hist) → ClickHouse
+(S3 engine + refreshable MV) → SCD2-витрина v_orders_scd2.
+
+Озерный путь (аналитика):
+тот же PG (init-снапшот) → Iceberg-таблица в MinIO
+(JDBC catalog в iceberg-db) → запросы через Trino → UI в Hue.
+
+Сеть: все сервисы в одной docker-сети lakehouse,
+общаются по именам сервисов (kafka:9092, minio:9000,
+iceberg-db:5432). Наружу торчат только UI и клиенты:
+порты из таблицы выше.
+
 ## Состав стенда
 
 | Сервис | Образ | Порт на хосте | Назначение |
@@ -19,6 +38,17 @@ description:
 | hue | gethue/hue:latest | 8888 | Hue |
 | clickhouse | clickhouse/clickhouse-server:25.8 | 8123,9002 | ClickHouse |
 | jikkou | streamthoughts/jikkou:latest | нет (tools profile) | GitOps управление коннекторами |
+
+## Init-контейнеры (запускаются один раз)
+
+| Сервис | Что делает |
+| --- | --- |
+| minio-init | создание бакета warehouse |
+| trino-config-init | рендеринг catalog/*.tpl в runtime-том (envsubst) |
+| clickhouse-config-init | рендеринг config.d/s3-minio.xml.tpl |
+| hue-config-init | рендеринг hue.ini.tpl |
+| trino-init | создание схемы iceberg и демо-таблицы orders |
+| hue-user-init | создание суперпользователя Hue |
 
 ## Описание compose.yaml
 

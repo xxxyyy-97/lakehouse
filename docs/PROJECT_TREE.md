@@ -12,6 +12,9 @@ tree -a -I '.git|deprecated'
 ```
 ```bash
 .
+├── .github
+│   └── workflows
+│       └── smoke.yml
 ├── .gitignore
 ├── AGENTS.md
 ├── README.md
@@ -40,7 +43,8 @@ tree -a -I '.git|deprecated'
 │   │   │   ├── 01-orders_s3.sql
 │   │   │   ├── 02-orders_hist.sql
 │   │   │   ├── 03-views.sql
-│   │   │   └── 04-scd2.sql
+│   │   │   ├── 04-watermarks.sql
+│   │   │   └── 05-scd2.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -64,6 +68,9 @@ tree -a -I '.git|deprecated'
 │       ├── hue-user-init.sh
 │       ├── minio-init.sh
 │       ├── render.sh
+│       ├── smoke-checks.sh
+│       ├── smoke-e2e.sh
+│       ├── smoke-utils.sh
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
 └── docs
@@ -77,9 +84,8 @@ tree -a -I '.git|deprecated'
     ├── JIKKOU_CONFIG.md
     ├── PROJECT_TREE.md
     ├── README.md
-    ├── docs.yml
-    └── static
-        └── SMOKE_TEST.md
+    ├── SMOKE_TEST.md
+    └── docs.yml
 
-18 directories, 51 files
+19 directories, 56 files
 ```

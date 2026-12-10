@@ -32,13 +32,11 @@ spec:
 
     # --- insert only: ничего не перезаписываем и не удаляем ---
     behavior.on.null.values: "ignore"
-    flush.size: "2" # Пакет ждет 10 записей на отправку
-    rotate.schedule.interval.ms: "2000" # Пакет ждет 2 секунды  на отправку
+    flush.size: "2" # Количество записей для пакетной отправки отправку
+    rotate.schedule.interval.ms: "2000" # Время накопления пакета на отправку
     timezone: "UTC"
     s3.part.size: "5242880"
 
-    # --- ЦЕПОЧКА SMT ПЕРЕНЕСЕНА ДОСЛОВНО ИЗ pg-orders-sink.yaml ---
-    # transforms: "unwrap,meta,rename"
     transforms: "unwrap,meta,ts,rename"
 
     transforms.unwrap.type: "io.debezium.transforms.ExtractNewRecordState"

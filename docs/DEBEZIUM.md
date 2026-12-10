@@ -80,13 +80,11 @@ spec:
 
     # --- insert only: ничего не перезаписываем и не удаляем ---
     behavior.on.null.values: "ignore"
-    flush.size: "10" # Пакет ждет 10 записей на отправку
-    rotate.schedule.interval.ms: "2000" # Пакет ждет 2 секунды  на отправку
+    flush.size: "2" # Количество записей для пакетной отправки отправку
+    rotate.schedule.interval.ms: "2000" # Время накопления пакета на отправку
     timezone: "UTC"
     s3.part.size: "5242880"
 
-    # --- ЦЕПОЧКА SMT ПЕРЕНЕСЕНА ДОСЛОВНО ИЗ pg-orders-sink.yaml ---
-    # transforms: "unwrap,meta,rename"
     transforms: "unwrap,meta,ts,rename"
 
     transforms.unwrap.type: "io.debezium.transforms.ExtractNewRecordState"
@@ -110,14 +108,6 @@ spec:
 
 ## Цепочка SMT в sink
 
-Трансформации применяются в порядке: `unwrap` → `meta` → `rename`.
-
-| SMT | Класс | Назначение |
-|---|---|---|
-| unwrap | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
-| meta | InsertField$Value | Добавляет kafka_offset и kafka_partition |
-| rename | ReplaceField$Value | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
-
 Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
 
 | SMT     | Класс                 | Назначение |
@@ -131,5 +121,7 @@ spec:
 Формат вывода: NDJSON (`JsonFormat`, `json.decimal.format: NUMERIC`).
 
 > [!IMPORTANT]
-> `flush.size: 10` и `rotate.schedule.interval.ms: 2000` настроены для стенда.
-> Для продакшена увеличьте до 30000/60000 соответственно.
+> `flush.size: 2` и `rotate.schedule.interval.ms: 2000` настроены для стенда:
+> батч флашится на двух записях или по 2-секундной ротации — на прогонах e2e
+> это даёт задержку ~2–5 секунд от DML до SCD2. Для продакшена увеличьте
+> до 1000/60000 — иначе получите поток мелких объектов в S3.

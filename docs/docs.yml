@@ -35,6 +35,25 @@ project:
       description: |
         в этом файле раскрыта инфраструктура проекта.
       content:
+        - type: text
+          title: Как ходят данные
+          body: |
+            Два независимых потребителя одного источника.
+
+            CDC-путь (транзакционная витрина):
+            PG (logical replication) → Debezium (source-коннектор)
+            → Kafka topic app.public.orders → S3 sink → MinIO
+            (NDJSON-журнал cdc/orders_hist) → ClickHouse
+            (S3 engine + refreshable MV) → SCD2-витрина v_orders_scd2.
+
+            Озерный путь (аналитика):
+            тот же PG (init-снапшот) → Iceberg-таблица в MinIO
+            (JDBC catalog в iceberg-db) → запросы через Trino → UI в Hue.
+
+            Сеть: все сервисы в одной docker-сети lakehouse,
+            общаются по именам сервисов (kafka:9092, minio:9000,
+            iceberg-db:5432). Наружу торчат только UI и клиенты:
+            порты из таблицы выше.
         - type: table
           title: Состав стенда
           headers: ["Сервис", "Образ", "Порт на хосте", "Назначение"]
@@ -49,6 +68,16 @@ project:
             - ["hue", "gethue/hue:latest", "8888", "Hue"]
             - ["clickhouse", "clickhouse/clickhouse-server:25.8", "8123,9002", "ClickHouse"]
             - ["jikkou", "streamthoughts/jikkou:latest", "нет (tools profile)", "GitOps управление коннекторами"]
+        - type: table
+          title: Init-контейнеры (запускаются один раз)
+          headers: ["Сервис", "Что делает"]
+          rows:
+            - ["minio-init", "создание бакета warehouse"]
+            - ["trino-config-init", "рендеринг catalog/*.tpl в runtime-том (envsubst)"]
+            - ["clickhouse-config-init", "рендеринг config.d/s3-minio.xml.tpl"]
+            - ["hue-config-init", "рендеринг hue.ini.tpl"]
+            - ["trino-init", "создание схемы iceberg и демо-таблицы orders"]
+            - ["hue-user-init", "создание суперпользователя Hue"]
         - cmd: cat
           args: docker/compose.yaml
           title: Описание compose.yaml
@@ -97,14 +126,6 @@ project:
         - type: text
           title: Цепочка SMT в sink
           body: |
-            Трансформации применяются в порядке: `unwrap` → `meta` → `rename`.
-
-            | SMT | Класс | Назначение |
-            |---|---|---|
-            | unwrap | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
-            | meta | InsertField$Value | Добавляет kafka_offset и kafka_partition |
-            | rename | ReplaceField$Value | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
-
             Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
 
             | SMT     | Класс                 | Назначение |
@@ -119,8 +140,10 @@ project:
         - type: alert
           alert: IMPORTANT
           body: |
-            `flush.size: 10` и `rotate.schedule.interval.ms: 2000` настроены для стенда.
-            Для продакшена увеличьте до 30000/60000 соответственно.
+            `flush.size: 2` и `rotate.schedule.interval.ms: 2000` настроены для стенда:
+            батч флашится на двух записях или по 2-секундной ротации — на прогонах e2e
+            это даёт задержку ~2–5 секунд от DML до SCD2. Для продакшена увеличьте
+            до 1000/60000 — иначе получите поток мелких объектов в S3.
 
     - item: cdc_source_init
       render: 30
@@ -228,7 +251,7 @@ project:
         автообновление через refreshable materialized view.
       content:
         - cmd: cat
-          args: docker/init/clickhouse/04-scd2.sql
+          args: docker/init/clickhouse/05-scd2.sql
           title: DDL таблицы версий, view и MV
         - type: text
           body: |
@@ -253,7 +276,7 @@ project:
             WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
               AND is_deleted = 0;
             ```
-            [SMOKE_TEST](static/SMOKE_TEST.md)
+            [SMOKE_TEST](SMOKE_TEST.md)
 
     - item: ch_query
       render: 80
@@ -303,3 +326,103 @@ project:
             git update-index --chmod=+x scripts/ch-query.sh
             ```
             Git сохраняет бит при add.
+
+    - item: smoke_test
+      render: 90
+      file: SMOKE_TEST.md
+      description: |
+        Смоук-проверка стенда и e2e-тест CDC pipeline.
+        Живость сервисов → сквозной прогон INSERT/UPDATE/DELETE до SCD2 → CI.
+      content:
+        - type: text
+          title: Что проверяем
+          body: |
+            Проверка состоит из двух скриптов в `docker/scripts/`:
+
+            - `smoke-checks.sh` — живость инфраструктуры: init-контейнеры,
+              Trino, ClickHouse, PostgreSQL, Kafka Connect, MinIO, Kafka, Hue;
+              плюс ожидание снапшота начального состояния в `orders_versions`.
+            - `smoke-e2e.sh` — сквозной DML-тест: INSERT двух строк → топик →
+              MinIO → SCD2, затем UPDATE (старая версия закрывается) и
+              DELETE (актуальной становится надгробие `is_deleted=1`),
+              финальная сверка счётчиков PG и CH.
+
+            Предусловия: стенд поднят (`docker compose up -d`,
+            все healthy/exited(0)), коннекторы применены:
+            ```bash
+            cd docker
+            bash scripts/smoke-checks.sh   # Фаза 1
+            bash scripts/smoke-e2e.sh      # Фаза 2
+            ```
+        - cmd: cat
+          args: docker/scripts/smoke-utils.sh
+          title: Утилиты (ok/fail, обёртки pg/chq, гейт SQL_VERBOSE)
+        - type: text
+          body: |
+            `pg` и `chq` — обёртки над `docker exec` для psql и ch-query.
+            SQL печатается в **stderr** через `sql_log`: stderr не перехватывается
+            `$(pg ...)`, поэтому обёртки безопасно использовать в присваиваниях,
+            а DML остаётся видимым в логе.
+
+            Гейт: `SQL_VERBOSE=1 <cmd>` печатает SQL, без префикса — молчит.
+            В e2e префикс стоит только на DML (INSERT/UPDATE/DELETE);
+            SQL полл-запросов печатается один раз через `echo >&2` перед циклом,
+            внутри циклов лог чистый — только счётчики попыток.
+        - cmd: cat
+          args: docker/scripts/smoke-checks.sh
+          title: Фаза 1 — живость инфраструктуры
+        - type: text
+          body: |
+            Секции скрипта:
+
+            1. init-контейнеры завершились с кодом 0;
+            2. Trino: HTTP, каталоги hive/iceberg/system;
+            3. ClickHouse: HTTP и SELECT 1; снапшот в `orders_versions` ждёт
+               `min(kafka_offset) = 0` — признак, что водяной знак снят с нуля
+               и refreshable MV не пропустит ранние записи;
+            4. PostgreSQL: pg_isready, SELECT 1, содержимое `public.orders`;
+            5. Kafka Connect: REST и плагин Debezium в списке;
+            6. MinIO health;
+            7. Kafka: брокер отвечает;
+            8. Hue.
+
+            Из коробки в источнике 10 записей (02-table-orders.sql);
+            после первого refresh MV все видны в `v_orders_scd2`
+            как `is_current=1, is_deleted=0`.
+        - cmd: cat
+          args: docker/scripts/smoke-e2e.sh
+          title: Фаза 2 — e2e DML-тест
+        - type: text
+          title: Инварианты e2e
+          body: |
+            - **Чётность DML.** flush.size = 2: каждый DML-шаг обязан давать
+              чётное число CDC-записей, иначе одиночная запись повиснет
+              в буфере sink'а до ротации. INSERT, UPDATE и DELETE идут по 2 строки.
+            - **Уникальные id между прогонами.** e2e нетто-нейтрален
+              (INSERT + DELETE): PG после прогона откатывается, а SCD2 копится.
+              id берутся как `max(max(PG), max(orders_versions)) + 1` —
+              без этого шаги UPDATE/DELETE видят версии прошлых прогонов
+              и полл-цикл не сходится никогда.
+            - **Свежая запись ≠ надгробие.** Шаг 6 проверяет
+              `is_current = 1 AND is_deleted = 0` — актуальную живую версию,
+              а не tombstone прошлого прогона.
+            - **Финальная сверка** сравнивает `count(*)` в PG и
+              `countIf(is_current = 1 AND is_deleted = 0)` в CH —
+              удалённые строки не считаются в обоих хранилищах,
+              поэтому сверка остаётся честной и после DELETE.
+
+            Полный SQL-лог на отладке: `SQL_VERBOSE=1 bash scripts/smoke-e2e.sh`.
+
+            Если e2e падает:
+            1. статусы коннекторов: `curl -s localhost:8083/connectors?expand=status | jq '.[].status.connector.state'`
+            2. refresh MV: `SELECT * FROM system.view_refreshes WHERE view = 'orders_versions_mv'`
+            3. логи: `docker compose logs connect --tail=50`
+        - cmd: cat
+          args: .github/workflows/smoke.yml
+          title: CI прогон
+        - type: text
+          body: |
+            Workflow поднимает стенд с нуля: создаёт .env со стендовыми
+            значениями, `docker compose up -d`, ожидание готовности сервисов,
+            затем обе фазы. При падении дампит логи контейнеров (шаг
+            Dump logs on failure). Типичное время — около 3.5 минут.     

@@ -9,7 +9,7 @@ SCD Type 2 поверх CDC журнала. Таблица версий, view с
 ## DDL таблицы версий, view и MV
 
 ```bash
-cat docker/init/clickhouse/04-scd2.sql
+cat docker/init/clickhouse/05-scd2.sql
 ```
 ```sql
 -- SCD2: таблица версий бизнес-атрибутов
@@ -33,6 +33,15 @@ CREATE TABLE IF NOT EXISTS lake.orders_versions
 )
 ENGINE = ReplacingMergeTree(kafka_offset)
 ORDER BY (id, valid_from);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_orders_versions_mv
+TO lake.watermarks AS
+SELECT
+    'lake.orders_versions' AS object_name,
+    kafka_partition,
+    max(kafka_offset) AS kafka_offset
+FROM lake.orders_versions
+GROUP BY kafka_partition;
 
 -- SCD2 view: закрытые интервалы через lead(valid_from - 1ms)
 CREATE VIEW IF NOT EXISTS lake.v_orders_scd2 AS
@@ -58,28 +67,24 @@ SELECT
 FROM lake.orders_versions FINAL;
 
 -- Автообновление: каждую минуту дописывает новые версии из CDC журнала
-CREATE MATERIALIZED VIEW IF NOT EXISTS lake.orders_versions_mv
+
+CREATE MATERIALIZED VIEW lake.orders_versions_mv
 REFRESH EVERY 2 SECOND APPEND TO lake.orders_versions AS
-SELECT 
-        id, 
-        customer_id,
-        amount,
-        status,
-        updated_at,
-        deleted AS is_deleted, 
-        commit_ts AS valid_from, 
-        src_lsn,
-        src_xid,
-        kafka_partition,
-        kafka_offset,
-        kafka_ts,
-        s3_ts,
-        s3_file,
-        now64(3) AS ingest_ts
-  FROM  lake.v_orders_hist
- WHERE  kafka_offset > (SELECT coalesce(max(kafka_offset), -1) FROM lake.orders_versions)
-   AND  op IN ('I', 'U', 'D', 'R')
- ORDER  BY id, kafka_offset;
+SELECT
+    h.id, h.customer_id, h.amount, h.status, h.updated_at,
+    h.deleted AS is_deleted, h.commit_ts AS valid_from,
+    h.src_lsn, h.src_xid, h.kafka_partition, h.kafka_offset,
+    h.kafka_ts, h.s3_ts, h.s3_file, now64(3) AS ingest_ts
+FROM lake.v_orders_hist AS h
+LEFT JOIN
+(
+    SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
+    FROM lake.watermarks FINAL
+    WHERE object_name = 'lake.orders_versions'
+) AS w ON h.kafka_partition = w.kafka_partition
+WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)
+  AND h.op IN ('I', 'U', 'D', 'R')
+ORDER BY h.id, h.kafka_offset;
 ```
 
 Цепочка автоматического обновления:
@@ -103,4 +108,4 @@ SELECT * FROM lake.v_orders_scd2
 WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
   AND is_deleted = 0;
 ```
-[SMOKE_TEST](static/SMOKE_TEST.md)
+[SMOKE_TEST](SMOKE_TEST.md)

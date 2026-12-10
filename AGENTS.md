@@ -66,6 +66,25 @@ uv run docs-gen --config docs/docs.yml
 - S3 sink: ParquetFormat НЕ работает с JsonConverter. Только AvroConverter/ProtobufConverter/JsonSchemaConverter. Для NDJSON используй JsonFormat.
 - flush.size и rotate.schedule.interval.ms тюнятся под нагрузку. Стенд: 10/5000. Продакшен: 1000/60000.
 
+### Smoke e2e (scripts/smoke-e2e.sh)
+- Каждый DML-шаг обязан давать ЧЁТНОЕ число CDC-записей (flush.size=2 на стенде):
+  одиночная запись повиснет в буфере sink'а до ротации. INSERT, UPDATE и DELETE идут по 2 строки.
+- id для INSERT берутся как max(max(PG), max(lake.orders_versions)) + 1:
+  e2e нетто-нейтрален (INSERT + DELETE), PG после прогона откатывается,
+  а SCD2 копится. Без этого поллы шагов UPDATE/DELETE видят версии прошлых
+  прогонов и никогда не сходятся.
+- Проверка актуальной записи всегда с is_deleted = 0 (шаг 6 e2e):
+  is_current = 1 без этого фильтра может совпасть с tombstone прошлого прогона.
+
+### Обёртки pg/chq и печать SQL (scripts/smoke-utils.sh)
+- SQL печатается в stderr (echo >&2): stdout перехватывается $(pg ...) —
+  печать в stdout ломает присваивания (у арифметики bash это падало
+  как «SQL: unbound variable»).
+- Гейт SQL_VERBOSE: env-префикс SQL_VERBOSE=1 включает печать одного вызова
+  (стоит только на DML). sql_log вызывается только внутри pg/chq —
+  для разового показа SQL перед полл-циклом используй echo >&2 напрямую.
+- Внутри полл-циклов печать SQL запрещена: мусор в логе.
+
 ### Dockerfile.connect
 - Плагин скачивается с hub-downloads.confluent.io. При SSL-обрыве внутри build — скачай zip на хост и замени curl на COPY.
 - Базовый образ: quay.io/debezium/connect:3.0.0.Final. Plugin path: /kafka/connect/.
