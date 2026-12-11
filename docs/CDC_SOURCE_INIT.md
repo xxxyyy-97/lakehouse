@@ -74,14 +74,7 @@ VALUES
 cat docker/init/source/03-grant-orders.sh
 ```
 ```bash
-#!/bin/bash
-set -e
-
-psql -v ON_ERROR_STOP=1 \
-  --username "$POSTGRES_USER" \
-  --dbname "$POSTGRES_DB" \
-  -v debezium_user="$SOURCE_DEBEZIUM_USER" \
-  -f /docker-entrypoint-initdb.d/03-grant-orders.sql.tpl
+ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/source/03-grant-orders.sh] → cat: docker/init/source/03-grant-orders.sh: No such file or directory
 ```
 
 ## SQL шаблон GRANT
@@ -90,7 +83,7 @@ psql -v ON_ERROR_STOP=1 \
 cat docker/init/source/03-grant-orders.sql.tpl
 ```
 ```bash
-GRANT SELECT ON public.orders TO :"debezium_user";
+ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/source/03-grant-orders.sql.tpl] → cat: docker/init/source/03-grant-orders.sql.tpl: No such file or directory
 ```
 
 Схема «sh + sql.tpl»: entrypoint postgres выполняет `.sh`,

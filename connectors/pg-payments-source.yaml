@@ -1,0 +1,26 @@
+apiVersion: "kafka.jikkou.io/v1"
+kind: "KafkaConnector"
+metadata:
+  name: "pg-payments-source"
+  labels:
+    kafka.jikkou.io/connect-cluster: "local"
+spec:
+  connectorClass: "io.debezium.connector.postgresql.PostgresConnector"
+  tasksMax: 1
+  state: "RUNNING"
+  config:
+    plugin.name: "pgoutput"
+    database.hostname: "source"
+    database.port: "5432"
+    database.user: "${env:SOURCE_DEBEZIUM_USER}"
+    database.password: "${env:SOURCE_DEBEZIUM_PASSWORD}"
+    database.dbname: "app"
+    topic.prefix: "app"
+    table.include.list: "public.payments"
+    slot.name: "dbz_payments_slot"
+    publication.name: "dbz_pub"
+    publication.autocreate.mode: "disabled"
+    snapshot.mode: "initial"
+    decimal.handling.mode: "precise"
+    tombstones.on.delete: "false"
+    heartbeat.interval.ms: "10000"

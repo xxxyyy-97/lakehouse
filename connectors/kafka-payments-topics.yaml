@@ -1,0 +1,9 @@
+apiVersion: kafka.jikkou.io/v1
+kind: KafkaTopic
+metadata:
+  name: app.public.payments
+spec:
+  partitions: 4
+  replicas: 1
+  configs:
+    cleanup.policy: delete

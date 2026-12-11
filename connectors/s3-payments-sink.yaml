@@ -1,0 +1,58 @@
+apiVersion: "kafka.jikkou.io/v1"
+kind: "KafkaConnector"
+metadata:
+  name: "s3-payments-sink"
+  labels:
+    kafka.jikkou.io/connect-cluster: "local"
+  # annotations:
+  #   jikkou.io/delete: true        # ← маркер удаления
+spec:
+  connectorClass: "io.confluent.connect.s3.S3SinkConnector"
+  tasksMax: 1
+  state: "RUNNING"
+  config:
+    topics: "app.public.payments"
+
+    # --- приёмник: MinIO из проекта s3 (аналог connection.url/user/password) ---
+    storage.class: "io.confluent.connect.s3.storage.S3Storage"
+    store.url: "http://minio:9000"
+    s3.bucket.name: "warehouse"
+    s3.region: "us-east-1"
+    s3.path.style.access.enabled: "true"
+    aws.access.key.id: "${env:MINIO_ROOT_USER}"
+    aws.secret.access.key: "${env:MINIO_ROOT_PASSWORD}"
+
+    # --- раскладка объектов: аналог table.name.format = orders_hist ---
+    topics.dir: "cdc/payments_hist"
+    partitioner.class: "io.confluent.connect.storage.partitioner.DefaultPartitioner"
+    format.class: "io.confluent.connect.s3.format.json.JsonFormat"
+    json.decimal.format: "NUMERIC"
+    s3.compression.type: "none"
+    schema.compatibility: "NONE"
+
+    # --- insert only: ничего не перезаписываем и не удаляем ---
+    behavior.on.null.values: "ignore"
+    flush.size: "2" # Количество записей для пакетной отправки отправку
+    rotate.schedule.interval.ms: "2000" # Время накопления пакета на отправку
+    timezone: "UTC"
+    s3.part.size: "5242880"
+
+    transforms: "unwrap,meta,ts,rename"
+
+    transforms.unwrap.type: "io.debezium.transforms.ExtractNewRecordState"
+    transforms.unwrap.delete.tombstone.handling.mode: "rewrite"
+    transforms.unwrap.add.fields: "op,source.lsn,source.ts_ms,source.txId"
+
+    transforms.meta.type: "org.apache.kafka.connect.transforms.InsertField$Value"
+    transforms.meta.offset.field: "kafka_offset"
+    transforms.meta.partition.field: "kafka_partition"
+
+    # НОВОЕ: время обработки записи sink-воркером, в миллисекундах epoch
+    transforms.ts.type: "org.apache.kafka.connect.transforms.InsertField$Value"
+    transforms.ts.timestamp.field: "kafka_ts_ms"
+
+    transforms.rename.type: "org.apache.kafka.connect.transforms.ReplaceField$Value"
+    transforms.rename.renames: "__op:op_raw,__source_lsn:src_lsn,__source_ts_ms:commit_ts_ms,__source_txId:src_xid,__deleted:is_deleted"
+
+    value.converter: "org.apache.kafka.connect.json.JsonConverter"
+    value.converter.schemas.enable: "true"

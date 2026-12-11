@@ -29,24 +29,7 @@ ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet
 cat docker/init/clickhouse/02-orders_hist.sql
 ```
 ```sql
-CREATE TABLE IF NOT EXISTS lake.orders_hist
-(
-    op_raw          String,
-    src_lsn         Nullable(Int64),
-    commit_ts_ms    Nullable(Int64),
-    src_xid         Nullable(Int64),
-    is_deleted      Nullable(String),
-    kafka_partition Int32,
-    kafka_offset    Int64,
-    id              Int64,
-    customer_id     Nullable(Int64),
-    amount          Nullable(Decimal(12,2)),
-    status          Nullable(String),
-    updated_at      Nullable(String),
-    kafka_ts_ms     Nullable(Int64)   -- время извлечения из Kafka sink-воркером (epoch ms)
-)
-ENGINE = S3('http://minio:9000/warehouse/cdc/orders_hist/app.public.orders/partition=*/*.json', 'JSONEachRow')
-SETTINGS use_hive_partitioning = 0;
+ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/clickhouse/02-orders_hist.sql] → cat: docker/init/clickhouse/02-orders_hist.sql: No such file or directory
 ```
 
 `use_hive_partitioning = 0` обязателен: путь содержит `partition=0`,
@@ -62,22 +45,7 @@ S3 engine не поддерживает MATERIALIZED/ALIAS колонки.
 cat docker/init/clickhouse/03-views.sql
 ```
 ```sql
-CREATE VIEW IF NOT EXISTS lake.v_orders_hist AS
-SELECT *,
-    multiIf(op_raw='u','U',op_raw='d','D',op_raw='r','R','I') AS op,
-    if(coalesce(is_deleted,'false')='true',1,0) AS deleted,
-    fromUnixTimestamp64Milli(coalesce(commit_ts_ms,0)) AS commit_ts,
-    fromUnixTimestamp64Milli(coalesce(kafka_ts_ms,0)) AS kafka_ts,
-    `_time` s3_ts,
-    `_file` s3_file
-FROM lake.orders_hist;
-
-CREATE VIEW IF NOT EXISTS lake.v_orders_current AS
-SELECT id, customer_id, amount, status, updated_at
-FROM (
-    SELECT *, row_number() OVER (PARTITION BY id ORDER BY src_lsn DESC NULLS LAST, kafka_offset DESC) AS rn
-    FROM lake.v_orders_hist
-) WHERE rn = 1 AND op != 'D';
+ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/clickhouse/03-views.sql] → cat: docker/init/clickhouse/03-views.sql: No such file or directory
 ```
 
 `v_orders_hist` — все записи журнала + вычисляемые op/deleted/commit_ts.

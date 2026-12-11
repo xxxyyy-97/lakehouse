@@ -19,8 +19,11 @@ tree -a -I '.git|deprecated'
 ├── AGENTS.md
 ├── README.md
 ├── connectors
+│   ├── kafka-payments-topics.yaml
 │   ├── pg-orders-source.yaml
-│   └── s3-orders-sink.yaml
+│   ├── pg-payments-source.yaml
+│   ├── s3-orders-sink.yaml
+│   └── s3-payments-sink.yaml
 ├── docker
 │   ├── .env
 │   ├── .env.example
@@ -41,10 +44,9 @@ tree -a -I '.git|deprecated'
 │   ├── init
 │   │   ├── clickhouse
 │   │   │   ├── 01-orders_s3.sql
-│   │   │   ├── 02-orders_hist.sql
-│   │   │   ├── 03-views.sql
-│   │   │   ├── 04-watermarks.sql
-│   │   │   └── 05-scd2.sql
+│   │   │   ├── 02-watermarks.sql
+│   │   │   ├── 03-orders_hist.sql
+│   │   │   └── 04-payments_hist.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -53,8 +55,9 @@ tree -a -I '.git|deprecated'
 │   │   │   ├── 01-role-debezium.sh
 │   │   │   ├── 01-role-debezium.sql.tpl
 │   │   │   ├── 02-table-orders.sql
-│   │   │   ├── 03-grant-orders.sh
-│   │   │   └── 03-grant-orders.sql.tpl
+│   │   │   ├── 04-table-payments.sql
+│   │   │   ├── 99-grants.sh
+│   │   │   └── 99-grants.sql.tpl
 │   │   └── trino
 │   │       ├── 01-iceberg-schema.sql
 │   │       └── 02-orders.sql
@@ -87,5 +90,5 @@ tree -a -I '.git|deprecated'
     ├── SMOKE_TEST.md
     └── docs.yml
 
-19 directories, 56 files
+19 directories, 59 files
 ```
