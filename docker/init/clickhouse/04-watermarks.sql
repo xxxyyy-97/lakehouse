@@ -6,5 +6,5 @@ CREATE TABLE IF NOT EXISTS lake.watermarks
     kafka_offset    Int64,
     updated_at      DateTime64(3, 'UTC') DEFAULT now64(3)
 )
-ENGINE = ReplacingMergeTree(updated_at)
+ENGINE = ReplacingMergeTree(kafka_offset)
 ORDER BY (object_name, kafka_partition);

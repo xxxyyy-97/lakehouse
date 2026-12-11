@@ -29,4 +29,4 @@ Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта lakehouse. |
 
 ---
-*Последняя генерация: 2026-12-11 01:16*
+*Последняя генерация: 2026-12-11 14:17*
