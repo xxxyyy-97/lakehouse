@@ -84,4 +84,4 @@ fi
 echo "== 8. Hue =="
 poll_http "Hue" "http://localhost:8888/" "302"
 
-echo "SMOKE PASSED"
+echo "SMOKE CHECKS PASSED"

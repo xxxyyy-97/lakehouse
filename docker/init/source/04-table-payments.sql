@@ -25,19 +25,13 @@ ALTER TABLE public.payments_p3 REPLICA IDENTITY FULL;
 ALTER PUBLICATION dbz_pub ADD TABLE public.payments;
 ALTER PUBLICATION dbz_pub SET (publish_via_partition_root = true);
 
-INSERT INTO public.payments (id, user_id, amount, status)
-VALUES 
-(1,   10,   1500.00,  'pending'), 
-(2,   20,   2500.50,  'pending'),
-(3,   30,     99.99,  'pending'), 
-(4,   40,    120.00,  'pending'),
-(5,   11,    300.00,  'pending'), 
-(6,   21,    410.00,  'pending'),
-(7,   31,     55.00,  'pending'), 
-(8,   41,    700.00,  'pending'),
-(9,   12,     90.00,  'pending'), 
-(10,  22,     15.75,  'pending'),
-(11,  32,    480.20,  'pending'), 
-(12,  42,     60.00,  'pending');
-
-
+INSERT INTO public.payments(id, user_id, amount, status)
+VALUES
+(22, 100, 10.00,  'new'),
+(31, 100, 0.50,   'new'),
+(56, 200, 100,    'new'),
+(58, 200, 158.60, 'new'),
+(65, 300, 120.00, 'new'),
+(66, 300, 160.00, 'new'),
+(72, 400, 140.00, 'new'),
+(81, 400, 190.00, 'new');

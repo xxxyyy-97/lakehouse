@@ -8,7 +8,7 @@ metadata:
   #   jikkou.io/delete: true        # ← маркер удаления
 spec:
   connectorClass: "io.confluent.connect.s3.S3SinkConnector"
-  tasksMax: 1
+  tasksMax: 4
   state: "RUNNING"
   config:
     topics: "app.public.payments"

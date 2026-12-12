@@ -98,6 +98,101 @@ wait_connectors() {
   done
   fail "коннекторы не в RUNNING за 5 минут: ${bad:-нет ответа от Connect}"
 }
+
+# kafka_offsets TOPIC — сумма последних офсетов по всем партициям топика
+kafka_offsets() {
+  docker exec kafka kafka-get-offsets --bootstrap-server kafka:9092 --topic "$1" 2>/dev/null \
+    | awk -F'[: ]+' '{s+=$NF} END{print s+0}'
+}
+
+# sink_settled GROUP EXPECTED — true, если группа в стабильном состоянии:
+# EXPECTED закреплений за реальными member-ами, все member-ы уникальны
+sink_settled() {
+  local out assigned mem
+  out=$(docker exec kafka kafka-consumer-groups --bootstrap-server kafka:9092 \
+    --describe --group "$1")
+  assigned=$(echo "$out" | awk -v g="$1" '$1 == g && NF >= 9 && $7 != "-"' | wc -l)
+  mem=$(echo "$out" | awk -v g="$1" '$1 == g && NF >= 9 && $7 != "-"{print $7}' \
+    | sort -u | wc -l)
+  [ "$assigned" = "$2" ] && [ "$mem" = "$2" ]
+}
+
+
+# minio_alias — создаёт алиас local, только если его ещё нет
+minio_alias() {
+  if docker exec minio mc ls local/ >/dev/null 2>&1; then
+    return 0
+  fi
+  : "${MINIO_ROOT_USER:?MINIO_ROOT_USER не задан — проверь .env}"
+  : "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD не задан — проверь .env}"
+  docker exec minio mc alias set local \
+    "http://localhost:9000" \
+    "$MINIO_ROOT_USER" \
+    "$MINIO_ROOT_PASSWORD" >/dev/null
+  docker exec minio mc ls local/ >/dev/null 2>&1 \
+    || fail "алиас local пересоздан, но сервер не отвечает — проверь creds и порт"
+  ok "MinIO alias 'local' готов"
+}
+
+# minio_find PATH — список объектов в бакете/префиксе
+minio_find() {
+  minio_alias
+  docker exec minio mc find "$1"
+}
+
+# minio_count PATH — число .json-объектов
+minio_count() {
+  minio_alias
+  minio_find "$1" | grep -c '\.json' || true
+}
+
+# minio_cat PATH — содержимое всех объектов префикса
+minio_cat() {
+  minio_alias
+  docker exec minio sh -c "mc find '$1' | xargs -r mc cat"
+}
+
+# kafka_murmur2 KEYSTRING NPARTS — партиция (0..N-1) для строкового ключа, как в Java DefaultPartitioner
+kafka_murmur2() {
+  local s="$1" n="$2"
+  local -a b
+  b=($(printf '%s' "$s" | od -An -tu1))
+  local len=${#b[@]} i k h m=0x5bd1e995
+  h=$(( (0x9747b28c ^ len) & 0xFFFFFFFF ))
+  i=0
+  while (( len - i >= 4 )); do
+    k=$(( b[i] | (b[i+1] << 8) | (b[i+2] << 16) | (b[i+3] << 24) ))
+    k=$(( (k * m) & 0xFFFFFFFF ))
+    k=$(( k ^ (k >> 24) ))
+    k=$(( (k * m) & 0xFFFFFFFF ))
+    h=$(( (h * m) & 0xFFFFFFFF ))
+    h=$(( h ^ k ))
+    (( i += 4 ))
+  done
+  if (( len - i == 3 )); then h=$(( h ^ (b[i+2] << 16) )); fi
+  if (( len - i >= 2 )); then h=$(( h ^ (b[i+1] << 8) )); fi
+  if (( len - i >= 1 )); then
+    h=$(( h ^ b[i] ))
+    h=$(( (h * m) & 0xFFFFFFFF ))
+  fi
+  h=$(( h ^ (h >> 13) ))
+  h=$(( (h * m) & 0xFFFFFFFF ))
+  h=$(( h ^ (h >> 15) ))
+  echo $(( (h & 0x7FFFFFFF) % n ))
+}
+
+# pick_id PART START — минимальный id >= START, попадающий в партицию PART
+# user_id конвенционально = (PART+1)*100, ключ строится с этим значением
+pick_id() {
+  local part="$1" id="$2" key
+  local key_tpl='{"schema":{"type":"struct","fields":[{"type":"int64","optional":false,"field":"id"},{"type":"int64","optional":false,"field":"user_id"}],"optional":false,"name":"app.public.payments.Key"},"payload":{"id":%s,"user_id":%s}}'
+  local uid=$(((part + 1) * 100))
+  while :; do
+    key=$(printf "$key_tpl" "$id" "$uid")
+    [ "$(kafka_murmur2 "$key" 4)" = "$part" ] && { echo "$id"; return; }
+    (( id++ ))
+  done
+}
 ```
 
 `pg` и `chq` — обёртки над `docker exec` для psql и ch-query.
@@ -202,7 +297,7 @@ fi
 echo "== 8. Hue =="
 poll_http "Hue" "http://localhost:8888/" "302"
 
-echo "SMOKE PASSED"
+echo "SMOKE CHECKS PASSED"
 ```
 
 Секции скрипта:
@@ -228,144 +323,7 @@ echo "SMOKE PASSED"
 cat docker/scripts/smoke-e2e.sh
 ```
 ```bash
-#!/usr/bin/env bash
-set -uo pipefail
-set -a; [ -f .env ] && . ./.env; set +a
-source scripts/smoke-utils.sh
-
-TOPIC="app.public.orders"
-BUCKET_PATH="local/warehouse/cdc/orders_hist"
-N=2   # сколько строк вставляем; также ЧЁТНОЕ число записей на каждый DML-шаг:
-      # sink с flush.size=2 флашит батч только при парной записи, одиночный
-      # UPDATE/DELETE повиснет в буфере до ротейта
-
-echo "== 1. Регистрация коннекторов (jikkou) =="
-if docker compose run --rm jikkou apply --files connectors/; then
-  ok "jikkou apply"
-else
-  fail "jikkou apply упал"
-fi
-
-echo "== 2. Коннекторы в RUNNING =="
-wait_connectors
-
-echo "== 3. INSERT в public.orders =="
-offsets() {
-  docker exec kafka kafka-get-offsets --bootstrap-server kafka:9092 --topic "$TOPIC" 2>/dev/null \
-    | awk -F'[: ]+' '{s+=$NF} END{print s+0}'
-}
-
-# id уникальны между прогонами: e2e нетто-нейтрален (INSERT+DELETE),
-# PG после прогона откатывается, а SCD2 в CH копится — потолок берём по обоим
-PG_MAX=$(pg -tAc 'SELECT coalesce(max(id),0) FROM public.orders;')
-CH_MAX=$(chq "SELECT coalesce(max(id),0) FROM lake.orders_versions")
-ID1=$(( (PG_MAX > CH_MAX ? PG_MAX : CH_MAX) + 1 ))
-ID2=$((ID1+1))
-
-BEFORE=$(offsets)   # снимок ДО вставки
-SQL_VERBOSE=1 pg -c "INSERT INTO public.orders(id, customer_id, amount, status)
-       VALUES (${ID1}, 777, 42.00, 'new'), (${ID2}, 777, 43.00, 'new');"
-ok "INSERT: id=${ID1}, ${ID2}"
-
-echo "== 4. Записи дошли до топика ${TOPIC} =="
-for i in $(seq 1 60); do
-  AFTER=$(offsets)
-  if [ "$AFTER" -ge $((BEFORE+N)) ]; then
-    ok "офсеты выросли: ${BEFORE} → ${AFTER} (попытка $i)"
-    break
-  fi
-  [ "$i" = 60 ] && fail "офсеты не выросли за 5 минут (${BEFORE} → ${AFTER})"
-  echo "...попытка $i, офсеты: ${BEFORE} → ${AFTER}"
-  sleep 5
-done
-
-echo "== 5. Записи доехали до MinIO (${BUCKET_PATH}) =="
-# Идемпотентно настраиваем алиас с кредами из .env
-docker exec minio sh -c 'mc alias set local http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"' >/dev/null
-
-objects() {
-  docker exec minio mc find "$BUCKET_PATH" | grep -c '\.json' || true
-}
-
-for i in $(seq 1 60); do
-  CONTENT=$(docker exec minio sh -c "mc find '$BUCKET_PATH' | xargs -r mc cat")
-  if echo "$CONTENT" | grep -q "\"id\": *${ID1}" && echo "$CONTENT" | grep -q "\"id\": *${ID2}"; then
-    ok "записи id=${ID1}, ${ID2} в MinIO (попытка $i, объектов: $(objects))"
-    break
-  fi
-  [ "$i" = 60 ] && {
-    echo "--- объекты в ${BUCKET_PATH}: ---"
-    docker exec minio mc ls --recursive "$BUCKET_PATH"
-    echo "--- хвост содержимого: ---"
-    echo "$CONTENT" | tail -5
-    fail "записей id=${ID1}, ${ID2} нет за 5 минут — выше список объектов и хвост их содержимого"
-  }
-  echo "...попытка $i, объектов: $(objects)"
-  sleep 5
-done
-
-echo "== 6. Записи доехали до ClickHouse (v_orders_scd2) =="
-SQL_FOUND="SELECT count() FROM lake.v_orders_scd2
-           WHERE id IN (${ID1}, ${ID2}) AND is_current = 1 AND is_deleted = 0"
-echo "SQL> $SQL_FOUND" >&2
-
-for i in $(seq 1 60); do
-  FOUND=$(chq "$SQL_FOUND")
-  [ "$FOUND" = "2" ] && { ok "обе записи в v_orders_scd2, is_current=1 (попытка $i)"; break; }
-  [ "$i" = 60 ] && fail "записей id=${ID1}, ${ID2} в v_orders_scd2 нет за 5 минут (найдено: ${FOUND})"
-  echo "...попытка $i, найдено: ${FOUND}"
-  sleep 5
-done
-
-echo "== 7. UPDATE: старые версии закрыты, новые актуальны =="
-SQL_VERBOSE=1 pg -c "UPDATE public.orders SET amount = 99.99 WHERE id IN (${ID1}, ${ID2});"
-
-SQL_SCD2="SELECT countIf(is_current = 0 AND amount IN (42.00, 43.00)),
-                 countIf(is_current = 1 AND amount = 99.99)
-          FROM lake.v_orders_scd2
-          WHERE id IN (${ID1}, ${ID2})"
-echo "SQL> $SQL_SCD2" >&2
-
-for i in $(seq 1 60); do
-  read -r CLOSED CURRENT <<< "$(chq "$SQL_SCD2")"
-  if [ "$CLOSED" = "2" ] && [ "$CURRENT" = "2" ]; then
-    ok "SCD2: обе старые версии закрыты, обе новые актуальны (попытка $i)"
-    break
-  fi
-  [ "$i" = 60 ] && fail "SCD2 не сработал за 5 минут: закрытых=${CLOSED}, актуальных=${CURRENT}"
-  echo "...попытка $i, закрытых: ${CLOSED}, актуальных: ${CURRENT}"
-  sleep 5
-done
-
-echo "== 8. DELETE: актуальные версии помечены is_deleted=1 =="
-SQL_VERBOSE=1 pg -c "DELETE FROM public.orders WHERE id IN (${ID1}, ${ID2});"
-
-SQL_DEL="SELECT countIf(is_current = 1 AND is_deleted = 1)
-         FROM lake.v_orders_scd2
-         WHERE id IN (${ID1}, ${ID2})"
-echo "SQL> $SQL_DEL" >&2
-
-for i in $(seq 1 60); do
-  DL=$(chq "$SQL_DEL")
-  if [ "$DL" = "2" ]; then
-    ok "DELETE: обе актуальные версии id=${ID1}, ${ID2} помечены is_deleted=1 (попытка $i)"
-    break
-  fi
-  [ "$i" = 60 ] && fail "DELETE не дошёл до SCD2 за 5 минут (помечено удалёнными: ${DL})"
-  echo "...попытка $i, помечено удалёнными: ${DL}"
-  sleep 5
-done
-
-echo "== 9. Сверка: актуальные версии в CH = строкам в PG =="
-PG_COUNT=$(pg -tAc 'SELECT count(*) FROM public.orders;')
-CH_COUNT=$(chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
-if [ "$PG_COUNT" = "$CH_COUNT" ]; then
-  ok "актуальных версий в CH: ${CH_COUNT} = PG: ${PG_COUNT}"
-else
-  fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
-fi
-
-echo "E2E PASSED"
+ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/scripts/smoke-e2e.sh] → cat: docker/scripts/smoke-e2e.sh: No such file or directory
 ```
 
 ## Инварианты e2e
@@ -427,9 +385,15 @@ jobs:
 
       - name: Smoke checks
         run: bash scripts/smoke-checks.sh
+
+      - name: Smoke apply connectors
+        run: bash scripts/smoke-apply-connectors.sh
       
-      - name: Smoke e2e
-        run: bash scripts/smoke-e2e.sh
+      - name: Smoke e2e orders
+        run: bash scripts/smoke-e2e-orders.sh
+
+      - name: Smoke e2e payments
+        run: bash scripts/smoke-e2e-payments.sh
 
       - name: Dump logs on failure
         if: failure()

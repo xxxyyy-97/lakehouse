@@ -71,8 +71,10 @@ tree -a -I '.git|deprecated'
 │       ├── hue-user-init.sh
 │       ├── minio-init.sh
 │       ├── render.sh
+│       ├── smoke-apply-connectors.sh
 │       ├── smoke-checks.sh
-│       ├── smoke-e2e.sh
+│       ├── smoke-e2e-orders.sh
+│       ├── smoke-e2e-payments.sh
 │       ├── smoke-utils.sh
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
@@ -90,5 +92,5 @@ tree -a -I '.git|deprecated'
     ├── SMOKE_TEST.md
     └── docs.yml
 
-19 directories, 59 files
+19 directories, 61 files
 ```

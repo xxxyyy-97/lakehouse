@@ -26,9 +26,15 @@ jobs:
 
       - name: Smoke checks
         run: bash scripts/smoke-checks.sh
+
+      - name: Smoke apply connectors
+        run: bash scripts/smoke-apply-connectors.sh
       
-      - name: Smoke e2e
-        run: bash scripts/smoke-e2e.sh
+      - name: Smoke e2e orders
+        run: bash scripts/smoke-e2e-orders.sh
+
+      - name: Smoke e2e payments
+        run: bash scripts/smoke-e2e-payments.sh
 
       - name: Dump logs on failure
         if: failure()
