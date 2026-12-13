@@ -108,14 +108,14 @@ spec:
 
 ## Цепочка SMT в sink
 
-Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
+| SMT | Класс | Назначение |
+| --- | --- | --- |
+| unwrap | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
+| meta | InsertField$Value | Добавляет kafka_offset и kafka_partition |
+| ts | InsertField$Value | Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms) |
+| rename | ReplaceField$Value | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
 
-| SMT     | Класс                 | Назначение |
-|---------|-----------------------|---|
-| unwrap  | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
-| meta    | InsertField$Value     | Добавляет kafka_offset и kafka_partition |
-| ts      | InsertField$Value     | Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms) |
-| rename  | ReplaceField$Value    | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
+Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
 
 Результат: плоская запись с бизнес-полями + метаданными CDC + координатами Kafka.
 Формат вывода: NDJSON (`JsonFormat`, `json.decimal.format: NUMERIC`).

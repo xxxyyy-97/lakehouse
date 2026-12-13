@@ -1,12 +1,27 @@
 path: ~/projects/lakehouse/docs/CLICKHOUSE_CDC.md
 description:
-Чтение CDC журнала из MinIO через ClickHouse S3 engine.
-Таблицы и views создаются init-скриптами при старте ClickHouse.
+ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
+общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
+и SCD2-витрины для orders и payments. Все объекты создаются init-скриптами
+при старте ClickHouse, ручное вмешательство не требуется.
 
 
 ----------
 
-## Демо-таблица над Iceberg Parquet
+Единая цепочка автоматического обновления (симметрична для orders и payments):
+PG commit → Debezium → Kafka → S3 sink (≤2s) → *_hist (S3 engine)
+→ v_*_hist (VIEW) → *_versions_mv (REFRESH EVERY 2 SECOND APPEND)
+→ *_versions (ReplacingMergeTree) → v_*_scd2 (VIEW FINAL + lead).
+
+Максимальная задержка от коммита до SCD2: ~5 секунд.
+
+Инкрементальность держится на водяных знаках (файл 02): MV загрузки берёт
+из lake.watermarks per-partitionный max(kafka_offset) для своего object_name
+и пропускает только записи сверх воды — h.kafka_offset > ifNull(w.kafka_offset, -1),
+пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (02),
+потом обвязка объектов (03, 04).
+
+## Тестовый Iceberg объект
 
 ```bash
 cat docker/init/clickhouse/01-orders_s3.sql
@@ -23,14 +38,176 @@ CREATE TABLE IF NOT EXISTS lake.orders_s3
 ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet');
 ```
 
-## Таблица CDC журнала (S3 engine, JSONEachRow)
+### Описание orders_s3
+
+| Объект | Тип | Назначение | Место в ETL | Обновление |
+| --- | --- | --- | --- | --- |
+| lake.orders_s3 | S3 engine, Parquet | демо-чтение Parquet-файлов Iceberg из MinIO напрямую ClickHouse-ом | озерный путь, вне CDC-цепочки | статичен; данные пишет Trino, не этот скрипт |
+
+Единственный объект файла с CDC не связан: orders_s3 смотрит на те же Parquet-файлы
+Iceberg-таблицы orders, которые пишет Trino. Нужен для проверки интероперабельности
+озерного пути (Trino пишет — ClickHouse читает тот же бакет) и тестов S3 engine.
+
+## Общая таблица водяных знаков
 
 ```bash
-cat docker/init/clickhouse/02-orders_hist.sql
+cat docker/init/clickhouse/02-watermarks.sql
 ```
 ```sql
-ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/clickhouse/02-orders_hist.sql] → cat: docker/init/clickhouse/02-orders_hist.sql: No such file or directory
+-- Единая вода для всех инкрементальных объектов
+CREATE TABLE IF NOT EXISTS lake.watermarks
+(
+    object_name     LowCardinality(String),   -- целевой объект: 'orders_versions', ...
+    kafka_partition Int32,
+    kafka_offset    Int64,
+    updated_at      DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(kafka_offset)
+ORDER BY (object_name, kafka_partition);
 ```
+
+### Описание watermarks
+
+| Объект | Тип | Назначение | Обновление |
+| --- | --- | --- | --- |
+| lake.watermarks | ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition) | единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи | пишется MV-ами из файлов 03 и 04; читается MV загрузки каждого объекта через FINAL |
+
+Строка keyed на пару (object_name, kafka_partition). ReplacingMergeTree(kafka_offset)
+при коллизии ключа оставляет строку с большим kafka_offset — вода монотонна.
+Таблица одна на все объекты: новый CDC-объект добавляет только свой MV-«сниматель»
+воды со своим object_name.
+
+## Обвязка загрузки orders
+
+```bash
+cat docker/init/clickhouse/03-orders_hist.sql
+```
+```sql
+-- CDC журнал заказов
+CREATE TABLE IF NOT EXISTS lake.orders_hist
+(
+    op_raw          String,
+    src_lsn         Nullable(Int64),
+    commit_ts_ms    Nullable(Int64),
+    src_xid         Nullable(Int64),
+    is_deleted      Nullable(String),
+    kafka_partition Int32,
+    kafka_offset    Int64,
+    id              Int64,
+    customer_id     Nullable(Int64),
+    amount          Nullable(Decimal(12,2)),
+    status          Nullable(String),
+    updated_at      Nullable(String),
+    kafka_ts_ms     Nullable(Int64)   -- время извлечения из Kafka sink-воркером (epoch ms)
+)
+ENGINE = S3('http://minio:9000/warehouse/cdc/orders_hist/app.public.orders/partition=*/*.json', 'JSONEachRow')
+SETTINGS use_hive_partitioning = 0;
+
+-- View журнала заказов
+CREATE VIEW IF NOT EXISTS lake.v_orders_hist AS
+SELECT *,
+    multiIf(op_raw='u','U',op_raw='d','D',op_raw='r','R','I') AS op,
+    if(coalesce(is_deleted,'false')='true',1,0) AS deleted,
+    fromUnixTimestamp64Milli(coalesce(commit_ts_ms,0)) AS commit_ts,
+    fromUnixTimestamp64Milli(coalesce(kafka_ts_ms,0)) AS kafka_ts,
+    `_time` s3_ts,
+    `_file` s3_file
+FROM lake.orders_hist;
+
+CREATE VIEW IF NOT EXISTS lake.v_orders_current AS
+SELECT id, customer_id, amount, status, updated_at
+FROM (
+    SELECT *, row_number() OVER (PARTITION BY id ORDER BY src_lsn DESC NULLS LAST, kafka_offset DESC) AS rn
+    FROM lake.v_orders_hist
+) WHERE rn = 1 AND op != 'D';
+
+
+-- SCD2: таблица версий бизнес-атрибутов
+CREATE TABLE IF NOT EXISTS lake.orders_versions
+(
+    id              Int64,
+    customer_id     Nullable(Int64),
+    amount          Nullable(Decimal(12,2)),
+    status          Nullable(String),
+    updated_at      Nullable(String),
+    is_deleted      UInt8 DEFAULT 0,
+    valid_from      DateTime64(3, 'UTC'),
+    src_lsn         Nullable(Int64),
+    src_xid         Nullable(Int64),
+    kafka_partition Int32,
+    kafka_offset    Int64,
+    kafka_ts        DateTime64(3, 'UTC'),-- Nullable(Int64),   -- точка Kafka (из SMT)
+    s3_ts           DateTime64(3, 'UTC'),-- Nullable(Int64),   -- точка Kafka (из SMT)
+    s3_file         Nullable(String),
+    ingest_ts       DateTime64(3, 'UTC') DEFAULT now64(3)   -- точка CH: момент вставки refresh'ем
+)
+ENGINE = ReplacingMergeTree(kafka_offset)
+ORDER BY (id, valid_from);
+
+--Вода
+CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_orders_versions_mv
+TO lake.watermarks AS
+SELECT
+    'lake.orders_versions' AS object_name,
+    kafka_partition,
+    max(kafka_offset) AS kafka_offset
+FROM lake.orders_versions
+GROUP BY kafka_partition;
+
+-- SCD2 view: закрытые интервалы через lead(valid_from - 1ms)
+CREATE VIEW IF NOT EXISTS lake.v_orders_scd2 AS
+SELECT
+    id,
+    customer_id,
+    amount,
+    status,
+    updated_at,
+    valid_from,
+    lead(valid_from - INTERVAL 1 MILLISECOND, 1, toDateTime64('2299-12-31 00:00:00', 3, 'UTC'))
+        OVER (PARTITION BY id ORDER BY valid_from, kafka_offset) AS valid_to,
+    valid_to = toDateTime64('2299-12-31 00:00:00', 3, 'UTC') AS is_current,
+    is_deleted,
+    src_lsn,
+    src_xid,
+    kafka_partition,
+    kafka_offset,
+    kafka_ts,
+    s3_ts,
+    s3_file,
+    ingest_ts
+FROM lake.orders_versions FINAL;
+
+-- Автообновление версий: каждые 2 секунды дописывает новые версии из CDC журнала
+CREATE MATERIALIZED VIEW IF NOT EXISTS lake.orders_versions_mv
+REFRESH EVERY 2 SECOND APPEND TO lake.orders_versions AS
+SELECT
+    h.id, h.customer_id, h.amount, h.status, h.updated_at,
+    h.deleted AS is_deleted, h.commit_ts AS valid_from,
+    h.src_lsn, h.src_xid, h.kafka_partition, h.kafka_offset,
+    h.kafka_ts, h.s3_ts, h.s3_file, now64(3) AS ingest_ts
+FROM lake.v_orders_hist AS h
+LEFT JOIN
+(
+    SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
+    FROM lake.watermarks FINAL
+    WHERE object_name = 'lake.orders_versions'
+) AS w ON h.kafka_partition = w.kafka_partition
+WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)
+  AND h.op IN ('I', 'U', 'D', 'R')
+ORDER BY h.id, h.kafka_offset;
+```
+
+### Описание процесса
+
+| Объект | Тип | Назначение | Место в ETL | Обновление |
+| --- | --- | --- | --- | --- |
+| lake.orders_hist | S3 engine, JSONEachRow | сырой CDC-журнал orders: NDJSON-объекты из MinIO | вход инкремента: Kafka → sink → MinIO → CH | пассивно: дописывает sink |
+| lake.v_orders_hist | VIEW | вычисляемые поля над журналом: op (I/U/D/R), deleted, commit_ts, kafka_ts, s3_ts, s3_file | между журналом и MV загрузки | пересчёт на чтении |
+| lake.v_orders_current | VIEW | последняя версия каждой строки (row_number по src_lsn DESC, kafka_offset DESC), op != 'D' | демо/отладочный слой, вне основной цепочки | пересчёт на чтении |
+| lake.orders_versions | ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from) | таблица версий бизнес-атрибутов для SCD2 | приёмник MV загрузки | дописывается refresh'ем MV |
+| lake.watermarks_orders_versions_mv | MV TO lake.watermarks | снимает воду: max(kafka_offset) по партициям orders_versions | после orders_versions | пишет при каждом refresh |
+| lake.orders_versions_mv | MV REFRESH EVERY 2 SECOND APPEND | инкрементальная загрузка: записи журнала сверх воды, op IN ('I','U','D','R') | v_orders_hist → orders_versions | авто-refresh каждые 2 секунды |
+| lake.v_orders_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
 
 `use_hive_partitioning = 0` обязателен: путь содержит `partition=0`,
 но это DefaultPartitioner от Confluent, а не hive-партиционирование.
@@ -39,16 +216,156 @@ cat docker/init/clickhouse/02-orders_hist.sql
 S3 engine не поддерживает MATERIALIZED/ALIAS колонки.
 Вычисляемые поля (op, deleted, commit_ts) реализованы через VIEW.
 
-## Views (v_orders_hist, v_orders_current)
+Запросы к журналу делай через views, а не напрямую к orders_hist.
+
+Механика SCD2:
+- valid_from = commit_ts из Debezium, valid_to = lead(valid_from - 1ms):
+  интервалы закрытые `[valid_from, valid_to]`, BETWEEN работает без дублей на границах;
+- is_current = 1 у версии с sentinel-концом 2299-12-31
+  (лимит DateTime64(3) в CH 25.8);
+- DELETE не удаляет версии, а пишет надгробие is_deleted=1;
+- ReplacingMergeTree(kafka_offset) + FINAL дают одну версию на (id, valid_from)
+  при повторных refresh'ах.
+
+Запросы:
+```sql
+-- Текущее состояние
+SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1 AND is_deleted = 0;
+
+-- Состояние на момент времени
+SELECT * FROM lake.v_orders_scd2
+WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
+  AND is_deleted = 0;
+```
+
+## Обвязка загрузки payments
 
 ```bash
-cat docker/init/clickhouse/03-views.sql
+cat docker/init/clickhouse/04-payments_hist.sql
 ```
 ```sql
-ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/init/clickhouse/03-views.sql] → cat: docker/init/clickhouse/03-views.sql: No such file or directory
+-- CDC журнал платежей
+CREATE TABLE IF NOT EXISTS lake.payments_hist
+(
+    op_raw          String,
+    src_lsn         Nullable(Int64),
+    commit_ts_ms    Nullable(Int64),
+    src_xid         Nullable(Int64),
+    is_deleted      Nullable(String),
+    kafka_partition Int32,
+    kafka_offset    Int64,
+    id              Int64,
+    user_id         Nullable(Int64),
+    amount          Nullable(Decimal(12,2)),
+    currency        Nullable(String),
+    status          Nullable(String),
+    updated_at      Nullable(String),
+    kafka_ts_ms     Nullable(Int64)
+)
+ENGINE = S3('http://minio:9000/warehouse/cdc/payments_hist/app.public.payments/partition=*/*.json', 'JSONEachRow')
+SETTINGS use_hive_partitioning = 0;
+
+-- View журнала (те же вычисляемые поля, что у orders)
+CREATE VIEW IF NOT EXISTS lake.v_payments_hist AS
+SELECT *,
+    multiIf(op_raw='u','U',op_raw='d','D',op_raw='r','R','I') AS op,
+    if(coalesce(is_deleted,'false')='true',1,0) AS deleted,
+    fromUnixTimestamp64Milli(coalesce(commit_ts_ms,0)) AS commit_ts,
+    fromUnixTimestamp64Milli(coalesce(kafka_ts_ms,0)) AS kafka_ts,
+    `_time` s3_ts,
+    `_file` s3_file
+FROM lake.payments_hist;
+
+-- SCD2: таблица версий
+CREATE TABLE IF NOT EXISTS lake.payments_versions
+(
+    id              Int64,
+    user_id         Nullable(Int64),
+    amount          Nullable(Decimal(12,2)),
+    currency        Nullable(String),
+    status          Nullable(String),
+    updated_at      Nullable(String),
+    is_deleted      UInt8 DEFAULT 0,
+    valid_from      DateTime64(3, 'UTC'),
+    src_lsn         Nullable(Int64),
+    src_xid         Nullable(Int64),
+    kafka_partition Int32,
+    kafka_offset    Int64,
+    kafka_ts        DateTime64(3, 'UTC'),
+    s3_ts           DateTime64(3, 'UTC'),
+    s3_file         Nullable(String),
+    ingest_ts       DateTime64(3, 'UTC') DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(kafka_offset)
+ORDER BY (id, valid_from)
+PARTITION BY toYYYYMM(valid_from);
+
+-- Вода: пер-партиционная, та же общая таблица
+CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_payments_versions_mv
+TO lake.watermarks AS
+SELECT
+    'lake.payments_versions' AS object_name,
+    kafka_partition,
+    max(kafka_offset) AS kafka_offset
+FROM lake.payments_versions
+GROUP BY kafka_partition;
+
+-- SCD2 view
+CREATE VIEW IF NOT EXISTS lake.v_payments_scd2 AS
+SELECT
+    id, user_id, amount, currency, status, updated_at, valid_from,
+    lead(valid_from - INTERVAL 1 MILLISECOND, 1, toDateTime64('2299-12-31 00:00:00', 3, 'UTC'))
+        OVER (PARTITION BY id ORDER BY valid_from, kafka_offset) AS valid_to,
+    valid_to = toDateTime64('2299-12-31 00:00:00', 3, 'UTC') AS is_current,
+    is_deleted, src_lsn, src_xid, kafka_partition, kafka_offset,
+    kafka_ts, s3_ts, s3_file, ingest_ts
+FROM lake.payments_versions FINAL;
+
+-- Автообновление версий: каждые 2 секунды дописывает новые версии из CDC журнала
+CREATE MATERIALIZED VIEW IF NOT EXISTS lake.payments_versions_mv
+REFRESH EVERY 2 SECOND APPEND TO lake.payments_versions AS
+SELECT
+    h.id, h.user_id, h.amount, h.currency, h.status, h.updated_at,
+    h.deleted AS is_deleted, h.commit_ts AS valid_from,
+    h.src_lsn, h.src_xid, h.kafka_partition, h.kafka_offset,
+    h.kafka_ts, h.s3_ts, h.s3_file, now64(3) AS ingest_ts
+FROM lake.v_payments_hist AS h
+LEFT JOIN
+(
+    SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
+    FROM lake.watermarks FINAL
+    WHERE object_name = 'lake.payments_versions'
+) AS w ON h.kafka_partition = w.kafka_partition
+WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)
+  AND h.op IN ('I', 'U', 'D', 'R')
+ORDER BY h.id, h.kafka_offset;
 ```
 
-`v_orders_hist` — все записи журнала + вычисляемые op/deleted/commit_ts.
+### Описание процесса
 
-`v_orders_current` — последняя версия каждой строки без удалённых.
-Запросы к журналу делай через views, а не напрямую к orders_hist.
+| Объект | Тип | Назначение | Место в ETL | Обновление |
+| --- | --- | --- | --- | --- |
+| lake.payments_hist | S3 engine, JSONEachRow | сырой CDC-журнал payments: NDJSON-объекты из MinIO | вход инкремента: Kafka → sink → MinIO → CH | пассивно: дописывает sink |
+| lake.v_payments_hist | VIEW | те же вычисляемые поля, что у v_orders_hist | между журналом и MV загрузки | пересчёт на чтении |
+| lake.payments_versions | ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from), PARTITION BY toYYYYMM(valid_from) | таблица версий бизнес-атрибутов для SCD2 | приёмник MV загрузки | дописывается refresh'ем MV |
+| lake.watermarks_payments_versions_mv | MV TO lake.watermarks | снимает воду: object_name = 'lake.payments_versions' | после payments_versions | пишет при каждом refresh |
+| lake.v_payments_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
+| lake.payments_versions_mv | MV REFRESH EVERY 2 SECOND APPEND | инкрементальная загрузка: записи журнала сверх per-partitionной воды, op IN ('I','U','D','R') | v_payments_hist → payments_versions | авто-refresh каждые 2 секунды |
+
+Ключевые отличия payments от orders:
+
+- топик app.public.payments четырёхпартиционный, ключ — пара (id, user_id):
+  и журнальный путь `partition=*`, и per-partitionная вода из файла 02 обязательны
+— у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
+- payments_versions партиционирована по месяцу valid_from:
+  при росте объёма старые месяцы можно дропать без перезаливки;
+- аналога v_orders_current нет — актуальное состояние читается
+  через `v_payments_scd2 WHERE is_current = 1 AND is_deleted = 0`.
+
+```sql
+SELECT id, user_id, status, valid_from, valid_to, kafka_partition
+FROM lake.v_payments_scd2
+WHERE is_current = 1 AND is_deleted = 0
+ORDER BY kafka_partition;
+```
+Смоук-проверки этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).

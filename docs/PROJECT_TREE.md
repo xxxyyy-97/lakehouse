@@ -82,7 +82,6 @@ tree -a -I '.git|deprecated'
     ├── CDC_SOURCE_INIT.md
     ├── CH_QUERY.md
     ├── CLICKHOUSE_CDC.md
-    ├── CLICKHOUSE_SCD2.md
     ├── CONNECT_BUILD.md
     ├── DEBEZIUM.md
     ├── INFRASTRUCTURE.md
@@ -92,5 +91,5 @@ tree -a -I '.git|deprecated'
     ├── SMOKE_TEST.md
     └── docs.yml
 
-19 directories, 61 files
+19 directories, 60 files
 ```

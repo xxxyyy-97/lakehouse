@@ -123,17 +123,17 @@ project:
         - cmd: cat
           args: connectors/s3-orders-sink.yaml
           title: Sink коннектор (Kafka → MinIO/S3)
-        - type: text
+        - type: table
           title: Цепочка SMT в sink
+          headers: ["SMT", "Класс", "Назначение"]
+          rows:
+            - ["unwrap", "ExtractNewRecordState", "Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete"]
+            - ["meta", "InsertField$Value", "Добавляет kafka_offset и kafka_partition"]
+            - ["ts", "InsertField$Value", "Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms)"]
+            - ["rename", "ReplaceField$Value", "Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д."]
+        - type: text
           body: |
             Трансформации применяются в порядке: `unwrap` → `meta` → `ts` → `rename`.
-
-            | SMT     | Класс                 | Назначение |
-            |---------|-----------------------|---|
-            | unwrap  | ExtractNewRecordState | Извлекает after/before, добавляет op/lsn/ts_ms/txId, rewrite delete |
-            | meta    | InsertField$Value     | Добавляет kafka_offset и kafka_partition |
-            | ts      | InsertField$Value     | Добавляет kafka_ts_ms — время обработки записи sink-воркером (epoch ms) |
-            | rename  | ReplaceField$Value    | Переименовывает __op→op_raw, __source_lsn→src_lsn и т.д. |
 
             Результат: плоская запись с бизнес-полями + метаданными CDC + координатами Kafka.
             Формат вывода: NDJSON (`JsonFormat`, `json.decimal.format: NUMERIC`).
@@ -216,15 +216,69 @@ project:
       render: 60
       file: CLICKHOUSE_CDC.md
       description: |
-        Чтение CDC журнала из MinIO через ClickHouse S3 engine.
-        Таблицы и views создаются init-скриптами при старте ClickHouse.
+        ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
+        общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
+        и SCD2-витрины для orders и payments. Все объекты создаются init-скриптами
+        при старте ClickHouse, ручное вмешательство не требуется.
       content:
+        - type: text
+          body: |
+            Единая цепочка автоматического обновления (симметрична для orders и payments):
+            PG commit → Debezium → Kafka → S3 sink (≤2s) → *_hist (S3 engine)
+            → v_*_hist (VIEW) → *_versions_mv (REFRESH EVERY 2 SECOND APPEND)
+            → *_versions (ReplacingMergeTree) → v_*_scd2 (VIEW FINAL + lead).
+
+            Максимальная задержка от коммита до SCD2: ~5 секунд.
+
+            Инкрементальность держится на водяных знаках (файл 02): MV загрузки берёт
+            из lake.watermarks per-partitionный max(kafka_offset) для своего object_name
+            и пропускает только записи сверх воды — h.kafka_offset > ifNull(w.kafka_offset, -1),
+            пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (02),
+            потом обвязка объектов (03, 04).
         - cmd: cat
           args: docker/init/clickhouse/01-orders_s3.sql
-          title: Демо-таблица над Iceberg Parquet
+          title: Тестовый Iceberg объект
+        - type: table
+          title: Описание orders_s3
+          title_level: 3
+          headers: ["Объект", "Тип", "Назначение", "Место в ETL", "Обновление"]
+          rows:
+            - ["lake.orders_s3", "S3 engine, Parquet", "демо-чтение Parquet-файлов Iceberg из MinIO напрямую ClickHouse-ом", "озерный путь, вне CDC-цепочки", "статичен; данные пишет Trino, не этот скрипт"]
+        - type: text
+          body: |
+            Единственный объект файла с CDC не связан: orders_s3 смотрит на те же Parquet-файлы
+            Iceberg-таблицы orders, которые пишет Trino. Нужен для проверки интероперабельности
+            озерного пути (Trino пишет — ClickHouse читает тот же бакет) и тестов S3 engine.
         - cmd: cat
-          args: docker/init/clickhouse/02-orders_hist.sql
-          title: Таблица CDC журнала (S3 engine, JSONEachRow)
+          args: docker/init/clickhouse/02-watermarks.sql
+          title: Общая таблица водяных знаков
+        - type: table
+          title: Описание watermarks
+          title_level: 3
+          headers: ["Объект", "Тип", "Назначение", "Обновление"]
+          rows:
+            - ["lake.watermarks", "ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition)", "единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи", "пишется MV-ами из файлов 03 и 04; читается MV загрузки каждого объекта через FINAL"]
+        - type: text
+          body: |
+            Строка keyed на пару (object_name, kafka_partition). ReplacingMergeTree(kafka_offset)
+            при коллизии ключа оставляет строку с большим kafka_offset — вода монотонна.
+            Таблица одна на все объекты: новый CDC-объект добавляет только свой MV-«сниматель»
+            воды со своим object_name.
+        - cmd: cat
+          args: docker/init/clickhouse/03-orders_hist.sql
+          title: Обвязка загрузки orders
+        - type: table
+          title: Описание процесса
+          title_level: 3
+          headers: ["Объект", "Тип", "Назначение", "Место в ETL", "Обновление"]
+          rows:
+            - ["lake.orders_hist", "S3 engine, JSONEachRow", "сырой CDC-журнал orders: NDJSON-объекты из MinIO", "вход инкремента: Kafka → sink → MinIO → CH", "пассивно: дописывает sink"]
+            - ["lake.v_orders_hist", "VIEW", "вычисляемые поля над журналом: op (I/U/D/R), deleted, commit_ts, kafka_ts, s3_ts, s3_file", "между журналом и MV загрузки", "пересчёт на чтении"]
+            - ["lake.v_orders_current", "VIEW", "последняя версия каждой строки (row_number по src_lsn DESC, kafka_offset DESC), op != 'D'", "демо/отладочный слой, вне основной цепочки", "пересчёт на чтении"]
+            - ["lake.orders_versions", "ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from)", "таблица версий бизнес-атрибутов для SCD2", "приёмник MV загрузки", "дописывается refresh'ем MV"]
+            - ["lake.watermarks_orders_versions_mv", "MV TO lake.watermarks", "снимает воду: max(kafka_offset) по партициям orders_versions", "после orders_versions", "пишет при каждом refresh"]
+            - ["lake.orders_versions_mv", "MV REFRESH EVERY 2 SECOND APPEND", "инкрементальная загрузка: записи журнала сверх воды, op IN ('I','U','D','R')", "v_orders_hist → orders_versions", "авто-refresh каждые 2 секунды"]
+            - ["lake.v_orders_scd2", "VIEW", "SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted", "выходной слой ETL", "пересчёт на чтении"]
         - type: text
           body: |
             `use_hive_partitioning = 0` обязателен: путь содержит `partition=0`,
@@ -233,38 +287,17 @@ project:
 
             S3 engine не поддерживает MATERIALIZED/ALIAS колонки.
             Вычисляемые поля (op, deleted, commit_ts) реализованы через VIEW.
-        - cmd: cat
-          args: docker/init/clickhouse/03-views.sql
-          title: Views (v_orders_hist, v_orders_current)
-        - type: text
-          body: |
-            `v_orders_hist` — все записи журнала + вычисляемые op/deleted/commit_ts.
 
-            `v_orders_current` — последняя версия каждой строки без удалённых.
             Запросы к журналу делай через views, а не напрямую к orders_hist.
 
-    - item: clickhouse_scd2
-      render: 70
-      file: CLICKHOUSE_SCD2.md
-      description: |
-        SCD Type 2 поверх CDC журнала. Таблица версий, view с valid_from/valid_to,
-        автообновление через refreshable materialized view.
-      content:
-        - cmd: cat
-          args: docker/init/clickhouse/05-scd2.sql
-          title: DDL таблицы версий, view и MV
-        - type: text
-          body: |
-            Цепочка автоматического обновления:
-            PG commit → Debezium → Kafka → S3 sink (≤2s) → orders_hist (S3 engine)
-            → v_orders_hist (VIEW) → orders_versions_mv (REFRESH EVERY 2 SECOND APPEND)
-            → orders_versions (ReplacingMergeTree) → v_orders_scd2 (VIEW FINAL + lead)
-
-            Максимальная задержка от коммита до SCD2: ~5 секунд.
-            Ручное вмешательство не требуется для первоначального создания объектов.
-
-            Интервалы закрытые `[valid_from, valid_to]` благодаря `lead(valid_from - 1ms)`.
-            BETWEEN работает без дублей на границах. Sentinel: 2299-12-31 (лимит DateTime64(3) в CH 25.8).
+            Механика SCD2:
+            - valid_from = commit_ts из Debezium, valid_to = lead(valid_from - 1ms):
+              интервалы закрытые `[valid_from, valid_to]`, BETWEEN работает без дублей на границах;
+            - is_current = 1 у версии с sentinel-концом 2299-12-31
+              (лимит DateTime64(3) в CH 25.8);
+            - DELETE не удаляет версии, а пишет надгробие is_deleted=1;
+            - ReplacingMergeTree(kafka_offset) + FINAL дают одну версию на (id, valid_from)
+              при повторных refresh'ах.
 
             Запросы:
             ```sql
@@ -276,7 +309,39 @@ project:
             WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid_to
               AND is_deleted = 0;
             ```
-            [SMOKE_TEST](SMOKE_TEST.md)
+        - cmd: cat
+          args: docker/init/clickhouse/04-payments_hist.sql
+          title: Обвязка загрузки payments
+        - type: table
+          title: Описание процесса
+          title_level: 3
+          headers: ["Объект", "Тип", "Назначение", "Место в ETL", "Обновление"]
+          rows:
+            - ["lake.payments_hist", "S3 engine, JSONEachRow", "сырой CDC-журнал payments: NDJSON-объекты из MinIO", "вход инкремента: Kafka → sink → MinIO → CH", "пассивно: дописывает sink"]
+            - ["lake.v_payments_hist", "VIEW", "те же вычисляемые поля, что у v_orders_hist", "между журналом и MV загрузки", "пересчёт на чтении"]
+            - ["lake.payments_versions", "ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from), PARTITION BY toYYYYMM(valid_from)", "таблица версий бизнес-атрибутов для SCD2", "приёмник MV загрузки", "дописывается refresh'ем MV"]
+            - ["lake.watermarks_payments_versions_mv", "MV TO lake.watermarks", "снимает воду: object_name = 'lake.payments_versions'", "после payments_versions", "пишет при каждом refresh"]
+            - ["lake.v_payments_scd2", "VIEW", "SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted", "выходной слой ETL", "пересчёт на чтении"]
+            - ["lake.payments_versions_mv", "MV REFRESH EVERY 2 SECOND APPEND", "инкрементальная загрузка: записи журнала сверх per-partitionной воды, op IN ('I','U','D','R')", "v_payments_hist → payments_versions", "авто-refresh каждые 2 секунды"]
+        - type: text
+          body: |
+            Ключевые отличия payments от orders:
+
+            - топик app.public.payments четырёхпартиционный, ключ — пара (id, user_id):
+              и журнальный путь `partition=*`, и per-partitionная вода из файла 02 обязательны
+            — у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
+            - payments_versions партиционирована по месяцу valid_from:
+              при росте объёма старые месяцы можно дропать без перезаливки;
+            - аналога v_orders_current нет — актуальное состояние читается
+              через `v_payments_scd2 WHERE is_current = 1 AND is_deleted = 0`.
+
+            ```sql
+            SELECT id, user_id, status, valid_from, valid_to, kafka_partition
+            FROM lake.v_payments_scd2
+            WHERE is_current = 1 AND is_deleted = 0
+            ORDER BY kafka_partition;
+            ```
+            Смоук-проверки этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).
 
     - item: ch_query
       render: 80
