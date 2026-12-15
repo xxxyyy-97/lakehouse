@@ -1,32 +1,631 @@
 path: ~/projects/lakehouse/docs/SMOKE_TEST.md
 description:
-Смоук-проверка стенда и e2e-тест CDC pipeline.
-Живость сервисов → сквозной прогон INSERT/UPDATE/DELETE до SCD2 → CI.
+Автоматический сквозной тест: развертывание стенда с нуля,
+доступность сервисов, применение коннекторов через jikkou
+и проверка SCD2-сценариев orders и payments на живом пайплайне.
 
 
 ----------
 
-## Что проверяем
+## Что проверяет smoke
 
-Проверка состоит из двух скриптов в `docker/scripts/`:
+Четыре скрипта в docker/scripts/ выполняются по порядку:
+1. smoke-checks.sh — доступность сервисов: init-контейнеры
+   завершились, все endpoints отвечают;
+2. smoke-apply-connectors.sh — коннекторы применяются через jikkou;
+3. smoke-e2e-orders.sh — сквозной сценарий orders:
+   снапшот → INSERT → Kafka → MinIO → ClickHouse → UPDATE → DELETE;
+4. smoke-e2e-payments.sh — то же для payments плюс проверка
+   партиционности и водяных знаков.
 
-- `smoke-checks.sh` — живость инфраструктуры: init-контейнеры,
-  Trino, ClickHouse, PostgreSQL, Kafka Connect, MinIO, Kafka, Hue;
-  плюс ожидание снапшота начального состояния в `orders_versions`.
-- `smoke-e2e.sh` — сквозной DML-тест: INSERT двух строк → топик →
-  MinIO → SCD2, затем UPDATE (старая версия закрывается) и
-  DELETE (актуальной становится надгробие `is_deleted=1`),
-  финальная сверка счётчиков PG и CH.
+Checks идут до apply не случайно: на недоступных сервисах
+jikkou падал бы с невнятной ошибкой, checks дают понятную
+диагностику раньше. Сами данные в этот момент ещё не текут —
+конвейер запускается только после применения коннекторов,
+поэтому о появлении снапшота checks не спрашивает.
 
-Предусловия: стенд поднят (`docker compose up -d`,
-все healthy/exited(0)), коннекторы применены:
+Первый FAIL (exit 1) прерывает скрипт и job целиком —
+стенд либо проходит тест, либо падение разбирается по логам.
+
+## CI-workflow
+
 ```bash
-cd docker
-bash scripts/smoke-checks.sh   # Фаза 1
-bash scripts/smoke-e2e.sh      # Фаза 2
+cat .github/workflows/smoke.yml
+```
+```yaml
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  # pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Create .env (значения только для smoke, не продовые)
+        run: cp .env.example .env
+
+      - name: Start stack from scratch
+        run: |
+          docker compose down -v --remove-orphans || true
+          docker compose up -d
+
+      - name: Smoke checks
+        run: bash scripts/smoke-checks.sh
+
+      - name: Smoke apply connectors
+        run: bash scripts/smoke-apply-connectors.sh
+      
+      - name: Smoke e2e orders
+        run: bash scripts/smoke-e2e-orders.sh
+
+      - name: Smoke e2e payments
+        run: bash scripts/smoke-e2e-payments.sh
+
+      - name: Dump logs on failure
+        if: failure()
+        run: docker compose logs --tail=100
 ```
 
-## Утилиты (ok/fail, обёртки pg/chq, гейт SQL_VERBOSE)
+## Как запускается в CI
+
+Триггеры: push в main и ручной запуск (workflow_dispatch).
+Шаги: checkout → .env копируется из .env.example (значения только
+для smoke, не продовые) → docker compose down -v --remove-orphans
+(стенд с нуля, включая тома) → docker compose up -d → четыре
+скрипта по очереди. Таймаут job — 30 минут; при падении
+выгружаются хвосты логов всех контейнеров (docker compose logs
+--tail=100).
+
+## Проверка стенда после старта
+
+```bash
+cat docker/scripts/smoke-checks.sh
+```
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+set -a; [ -f .env ] && . ./.env; set +a
+source scripts/smoke-utils.sh
+
+echo "== 1. Init-контейнеры завершились успешно =="
+for c in trino-config-init hue-config-init clickhouse-config-init minio-init; do
+  state=$(docker inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c" 2>/dev/null || echo missing)
+  [ "$state" = "exited/0" ] && ok "$c" || fail "$c: $state"
+done
+
+echo "== 2. Trino: каталоги и живой запрос =="
+if poll_http "Trino" "http://localhost:8080/v1/info"; then
+  catalogs=""
+  for _ in $(seq 1 60); do
+    catalogs=$(docker exec trino trino --execute 'SHOW CATALOGS' 2>&1) \
+      && [ -n "$catalogs" ] && break
+    sleep 5
+  done
+  echo "SHOW CATALOGS: $catalogs"
+  for cat in ${EXPECTED_CATALOGS:-hive iceberg system}; do
+    echo "$catalogs" | grep -qw "$cat" \
+      && ok "Каталог $cat присутствует" \
+      || fail "Каталога $cat нет"
+  done
+fi
+
+echo "== 3a. ClickHouse =="
+if poll_http "ClickHouse HTTP" "http://localhost:8123/ping"; then
+  [ "$(curl -s "http://localhost:8123/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" --data 'SELECT 1')" = "1" ] \
+    && ok "SELECT 1" || fail "SELECT 1 не вернул 1"
+fi
+
+echo "== 3b. ClickHouse: снапшот в orders_versions с нулевым оффсетом =="
+for i in $(seq 1 24); do
+  STATE=$(SQL_VERBOSE=1 chq "SELECT count(), ifNull(min(kafka_offset), -1), ifNull(max(kafka_offset), -1)
+               FROM lake.orders_versions") || STATE="0 -1 -1"
+  read -r CNT MIN_OFF MAX_OFF <<< "$STATE"
+  if [ "$MIN_OFF" = "0" ]; then
+    ok "снапшот в orders_versions: min(kafka_offset)=0 (попытка $i, строк: $CNT)"
+    break
+  fi
+  [ "$i" = 24 ] && fail "в orders_versions нет оффсета 0 за 2 минуты; состояние: строк=$CNT, min=$, max=$"
+  echo "...попытка $i/24: строк=$CNT, min=${MIN_OFF}, max=${MAX_OFF}"
+  sleep 5
+done
+
+echo "== 4. PostgreSQL (pg-source) =="
+if docker exec pg-source pg_isready >/dev/null 2>&1; then
+  ok "pg_isready"
+else
+  fail "pg-source не принимает соединения"
+fi
+
+SELECT1=$(SQL_VERBOSE=1 pg -tAc 'SELECT 1')
+[ "$SELECT1" = "1" ] && ok "SELECT 1 через psql" || fail "psql SELECT 1 не прошёл"
+
+ORDERS_COUNT=$(SQL_VERBOSE=1 pg -tAc 'SELECT count(*) FROM public.orders;')
+if [ -n "$ORDERS_COUNT" ]; then
+  ok "public.orders доступна, строк: $ORDERS_COUNT"
+  SQL_VERBOSE=1 pg -c 'SELECT id, customer_id, amount, status, updated_at FROM public.orders ORDER BY id LIMIT 5;'
+else
+  fail "public.orders недоступна"
+fi
+
+echo "== 5. Kafka Connect =="
+if poll_http "Connect REST" "http://localhost:8083/connector-plugins"; then
+  plugins=$(curl -s http://localhost:8083/connector-plugins)
+  echo "$plugins" | grep -q "PostgresConnector" \
+    && ok "Debezium Postgres в списке плагинов" \
+    || fail "Debezium Postgres не найден: $plugins"
+fi
+
+echo "== 6. MinIO =="
+poll_http "MinIO health" "http://localhost:9000/minio/health/live"
+
+echo "== 7. Kafka: брокер отвечает =="
+if docker exec kafka kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1; then
+  ok "kafka-topics --list"
+else
+  fail "kafka-topics недоступен"
+fi
+
+echo "== 8. Hue =="
+poll_http "Hue" "http://localhost:8888/" "302"
+
+echo "SMOKE CHECKS PASSED"
+```
+
+## Этапы smoke-checks
+
+Только доступность, без данных:
+1. Init-контейнеры (trino-config-init, hue-config-init,
+   clickhouse-config-init, minio-init) завершены с кодом 0;
+2. Trino: /v1/info отвечает, SHOW CATALOGS содержит
+   hive, iceberg, system (список переопределяется
+   переменной EXPECTED_CATALOGS);
+3. ClickHouse: HTTP /ping и SELECT 1;
+4. PostgreSQL: pg_isready, SELECT 1, таблица public.orders
+    читается;
+5. Kafka Connect: REST доступен, PostgresConnector в списке
+   плагинов;
+6. MinIO: /minio/health/live;
+7. Kafka: kafka-topics --list отрабатывает;
+8. Hue: главная страница отвечает (ожидается HTTP 302).
+
+## Применение коннекторов
+
+```bash
+cat docker/scripts/smoke-apply-connectors.sh
+```
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+
+echo "== 1. Регистрация коннекторов (jikkou) =="
+if docker compose run --rm jikkou apply --files connectors/; then
+  ok "jikkou apply"
+else
+  fail "jikkou apply упал"
+fi
+
+echo "APPLY CONNECTORS PASSED"
+```
+
+Один шаг: docker compose run --rm jikkou apply --files connectors/
+— контейнер jikkou запускается из tools-профиля разово.
+Подробности конфигурации — [JIKKOU_CONFIG](JIKKOU_CONFIG.md),
+содержимое манифестов — [DEBEZIUM](DEBEZIUM.md).
+
+С этого момента конвейер начинает жить: source-коннектор
+снимает initial snapshot таблиц PostgreSQL и тянет его через
+Kafka в S3, sink флашит в ClickHouse — таблицы версий
+наполняются. Проверка снапшота (min(kafka_offset)=0 в
+lake.orders_versions) выполняется дальше, в e2e-сценарии,
+а не здесь.
+
+## E2E-сценарий orders
+
+```bash
+cat docker/scripts/smoke-e2e-orders.sh
+```
+```bash
+#!/usr/bin/env bash
+set -uo pipefail
+set -a; [ -f .env ] && . ./.env; set +a
+source scripts/smoke-utils.sh
+
+TOPIC="app.public.orders"
+BUCKET_PATH="local/warehouse/cdc/orders_hist"
+N=2   # сколько строк вставляем; также ЧЁТНОЕ число записей на каждый DML-шаг:
+      # sink с flush.size=2 флашит батч только при парной записи, одиночный
+      # UPDATE/DELETE повиснет в буфере до ротейта
+
+echo "== 1. Коннекторы в RUNNING =="
+wait_connectors
+
+echo "== 2. INSERT в public.orders =="
+# id уникальны между прогонами: e2e нетто-нейтрален (INSERT+DELETE),
+# PG после прогона откатывается, а SCD2 в CH копится — потолок берём по обоим
+PG_MAX=$(pg -tAc 'SELECT coalesce(max(id),0) FROM public.orders;')
+CH_MAX=$(chq "SELECT coalesce(max(id),0) FROM lake.orders_versions")
+ID1=$(( (PG_MAX > CH_MAX ? PG_MAX : CH_MAX) + 1 ))
+ID2=$((ID1+1))
+
+BEFORE=$(kafka_offsets "$TOPIC")  # снимок ДО вставки
+SQL_VERBOSE=1 pg -c "INSERT INTO public.orders(id, customer_id, amount, status)
+       VALUES (${ID1}, 777, 42.00, 'new'), (${ID2}, 777, 43.00, 'new');"
+ok "INSERT: id=${ID1}, ${ID2}"
+
+echo "== 3. Записи дошли до топика ${TOPIC} =="
+for i in $(seq 1 60); do
+  AFTER=$(kafka_offsets "$TOPIC")
+  if [ "$AFTER" -ge $((BEFORE+N)) ]; then
+    ok "офсеты выросли: ${BEFORE} → ${AFTER} (попытка $i)"
+    break
+  fi
+  [ "$i" = 60 ] && fail "офсеты не выросли за 5 минут (${BEFORE} → ${AFTER})"
+  echo "...попытка $i, офсеты: ${BEFORE} → ${AFTER}"
+  sleep 5
+done
+
+echo "== 4. Записи доехали до MinIO (${BUCKET_PATH}) =="
+for i in $(seq 1 60); do
+  CONTENT=$(minio_cat "$BUCKET_PATH")
+  if echo "$CONTENT" | grep -q "\"id\": *${ID1}" && echo "$CONTENT" | grep -q "\"id\": *${ID2}"; then
+    ok "записи id=${ID1}, ${ID2} в MinIO (попытка $i, объектов: $(minio_count "$BUCKET_PATH"))"
+    break
+  fi
+  [ "$i" = 60 ] && {
+    echo "--- объекты в ${BUCKET_PATH}: ---"
+    minio_find "$BUCKET_PATH"
+    echo "--- хвост содержимого: ---"
+    echo "$CONTENT" | tail -5
+    fail "записей id=${ID1}, ${ID2} нет за 5 минут — выше список объектов и хвост их содержимого"
+  }
+  echo "...попытка $i, объектов: $(minio_count "$BUCKET_PATH")"
+  sleep 5
+done
+
+echo "== 5. Записи доехали до ClickHouse (v_orders_scd2) =="
+SQL_FOUND="SELECT count() FROM lake.v_orders_scd2
+           WHERE id IN (${ID1}, ${ID2}) AND is_current = 1 AND is_deleted = 0"
+echo "SQL> $SQL_FOUND" >&2
+
+for i in $(seq 1 60); do
+  FOUND=$(chq "$SQL_FOUND")
+  [ "$FOUND" = "2" ] && { ok "обе записи в v_orders_scd2, is_current=1 (попытка $i)"; break; }
+  [ "$i" = 60 ] && fail "записей id=${ID1}, ${ID2} в v_orders_scd2 нет за 5 минут (найдено: ${FOUND})"
+  echo "...попытка $i, найдено: ${FOUND}"
+  sleep 5
+done
+
+echo "== 6. UPDATE: старые версии закрыты, новые актуальны =="
+SQL_VERBOSE=1 pg -c "UPDATE public.orders SET amount = 99.99 WHERE id IN (${ID1}, ${ID2});"
+
+SQL_SCD2="SELECT countIf(is_current = 0 AND amount IN (42.00, 43.00)),
+                 countIf(is_current = 1 AND amount = 99.99)
+          FROM lake.v_orders_scd2
+          WHERE id IN (${ID1}, ${ID2})"
+echo "SQL> $SQL_SCD2" >&2
+
+for i in $(seq 1 60); do
+  read -r CLOSED CURRENT <<< "$(chq "$SQL_SCD2")"
+  if [ "$CLOSED" = "2" ] && [ "$CURRENT" = "2" ]; then
+    ok "SCD2: обе старые версии закрыты, обе новые актуальны (попытка $i)"
+    break
+  fi
+  [ "$i" = 60 ] && fail "SCD2 не сработал за 5 минут: закрытых=${CLOSED}, актуальных=${CURRENT}"
+  echo "...попытка $i, закрытых: ${CLOSED}, актуальных: ${CURRENT}"
+  sleep 5
+done
+
+echo "== 7. DELETE: актуальные версии помечены is_deleted=1 =="
+SQL_VERBOSE=1 pg -c "DELETE FROM public.orders WHERE id IN (${ID1}, ${ID2});"
+
+SQL_DEL="SELECT countIf(is_current = 1 AND is_deleted = 1)
+         FROM lake.v_orders_scd2
+         WHERE id IN (${ID1}, ${ID2})"
+echo "SQL> $SQL_DEL" >&2
+
+for i in $(seq 1 60); do
+  DL=$(chq "$SQL_DEL")
+  if [ "$DL" = "2" ]; then
+    ok "DELETE: обе актуальные версии id=${ID1}, ${ID2} помечены is_deleted=1 (попытка $i)"
+    break
+  fi
+  [ "$i" = 60 ] && fail "DELETE не дошёл до SCD2 за 5 минут (помечено удалёнными: ${DL})"
+  echo "...попытка $i, помечено удалёнными: ${DL}"
+  sleep 5
+done
+
+echo "== 8. Сверка: актуальные версии в CH = строкам в PG =="
+PG_COUNT=$(pg -tAc 'SELECT count(*) FROM public.orders;')
+CH_COUNT=$(chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
+if [ "$PG_COUNT" = "$CH_COUNT" ]; then
+  ok "актуальных версий в CH: ${CH_COUNT} = PG: ${PG_COUNT}"
+else
+  fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
+fi
+
+echo "E2E ORDERS PASSED"
+```
+
+## Сценарий orders
+
+Полный жизненный цикл двух записей в пайплайне
+PG → Kafka → MinIO → ClickHouse (SCD2-витрина lake.v_orders_scd2):
+
+- предусловие: снапшот orders уже в v_orders_scd2,
+  min(kafka_offset)=0 — начальный снимок прочитан с начала
+  топика (поллинг до 2 минут);
+- INSERT двух строк с id выше потолка max(PG, CH) — прогоны
+  нейтральны: e2e откатывается DELETE, но SCD2-история в CH
+  копится, поэтому потолок берётся по обеим таблицам;
+- ожидание роста офсетов топика app.public.orders;
+- поиск обеих записей в MinIO (префикс
+  local/warehouse/cdc/orders_hist);
+- появление записей в v_orders_scd2 с is_current=1;
+- UPDATE amount=99.99: старые версии закрыты (is_current=0,
+  amount=42/43), новые актуальны;
+- DELETE: актуальные версии помечены is_deleted=1;
+- финальная сверка: число актуальных версий в CH равно
+  числу строк в PG.
+
+Все ожидания — поллинг с шагом 5 секунд и таймаутом 5 минут.
+
+N=2 и вообще чётность записей на каждый DML-шаг — не прихоть:
+sink с flush.size=2 флашит батч только по парной записи,
+одиночный UPDATE/DELETE повис бы в буфере до ротейта
+(rotate.schedule.interval.ms, см. [DEBEZIUM](DEBEZIUM.md)).
+
+## E2E-сценарий payments
+
+```bash
+cat docker/scripts/smoke-e2e-payments.sh
+```
+```bash
+#!/usr/bin/env bash
+# e2e-payments.sh — UPDATE/DELETE по партициям + сверка SCD2 (payments)
+# Запуск после smoke-e2e.sh на живом стенде (без down -v)
+set -uo pipefail
+set -a; [ -f .env ] && . ./.env; set +a
+source scripts/smoke-utils.sh
+
+TOPIC="app.public.payments"
+BUCKET_PATH="local/warehouse/cdc/payments_hist"
+N=6   # 6 новых строк: 2 UPDATE, 2 DELETE, 2 нетронутых — чётные батчи под flush.size=2
+
+echo "== 1. Коннекторы в RUNNING =="
+wait_connectors
+
+echo "== 2. Предусловие: снапшот payments уже в CH =="
+SQL_SEED="SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_payments_scd2"
+echo "SQL> $SQL_SEED" >&2
+for i in $(seq 1 60); do
+  SEED=$(chq "$SQL_SEED")
+  [ "$SEED" -ge 8 ] && { ok "актуальных версий: ${SEED} (попытка $i)"; break; }
+  [ "$i" = 60 ] && fail "в v_payments_scd2 меньше 8 актуальных версий (${SEED}) — сначала снапшот"
+  echo "...попытка $i, актуальных: ${SEED}"
+  sleep 5
+done
+
+echo "== 3. Партиции топика и consumer-ы sink =="
+SINK_GROUP="connect-s3-payments-sink"
+
+PARTITIONS=$(docker exec kafka kafka-topics --bootstrap-server kafka:9092 \
+  --describe --topic "$TOPIC" \
+  | grep -o 'PartitionCount: *[0-9]*' | awk '{print $2}')
+[ "$PARTITIONS" = "4" ] && ok "у топика ${PARTITIONS} партиции" \
+  || fail "у топика ${TOPIC} партиций: ${PARTITIONS}, ожидалось 4 — проверь манифест KafkaTopic"
+
+for i in $(seq 1 12); do
+  if sink_settled "$SINK_GROUP" 4; then
+    ok "у sink 4 consumer-а по одному на партицию (попытка $i)"
+    break
+  fi
+  [ "$i" = 12 ] && {
+  echo "--- kafka-consumer-groups --describe ${SINK_GROUP}: ---"
+  docker exec kafka kafka-consumer-groups --bootstrap-server kafka:9092 \
+    --describe --group "$SINK_GROUP"
+  fail "группа ${SINK_GROUP}: закреплений/member-ов не равно 4 — см. describe выше"
+}
+  sleep 5
+done
+
+echo "== 4. INSERT в public.payments (по 2 записи на партицию) =="
+PG_MAX=$(pg -tAc 'SELECT coalesce(max(id),0) FROM public.payments;')
+CH_MAX=$(chq "SELECT coalesce(max(id),0) FROM lake.payments_versions")
+START=$(( (PG_MAX > CH_MAX ? PG_MAX : CH_MAX) + 1 ))
+
+NPARTS=4; PER_PART=2
+ids=(); uids=()
+last=$((START-1))
+for part in $(seq 0 $((NPARTS-1))); do
+  uid=$(((part+1)*100))
+  for _ in $(seq $PER_PART); do
+    last=$(pick_id "$part" $((last+1)))
+    ids+=("$last"); uids+=("$uid")
+  done
+done
+BEFORE=$(kafka_offsets "$TOPIC")
+
+VALUES=""
+first=1
+for k in "${!ids[@]}"; do
+  comma=$([ $first = 1 ] && echo "" || echo ","); first=0
+  VALUES="${VALUES}${comma}
+              (${ids[k]}, ${uids[k]}, 10.00, 'new')"
+done
+
+SQL_VERBOSE=1 pg -c "INSERT INTO public.payments(id, user_id, amount, status) VALUES
+       ${VALUES};"
+ok "INSERT: 8 записей по 2 на партицию (user_id=(part+1)*100), id=${ids[*]}"
+
+ALL_IDS=$(IFS=,; echo "${ids[*]}")
+
+echo "== 5. Записи дошли до топика ${TOPIC} =="
+for i in $(seq 1 60); do
+  AFTER=$(kafka_offsets "$TOPIC")
+  if [ "$AFTER" -ge $((BEFORE+N)) ]; then
+    ok "офсеты выросли: ${BEFORE} → ${AFTER} (попытка $i)"
+    break
+  fi
+  [ "$i" = 60 ] && fail "офсеты не выросли за 5 минут (${BEFORE} → ${AFTER})"
+  echo "...попытка $i, офсеты: ${BEFORE} → ${AFTER}"
+  sleep 5
+done
+
+echo "== 6. Записи доехали до MinIO (${BUCKET_PATH}) =="
+for i in $(seq 1 60); do
+  CONTENT=$(minio_cat "$BUCKET_PATH")
+  FOUND_IDS=$(for id in ${ALL_IDS//,/ }; do
+                echo "$CONTENT" | grep -q "\"id\": *${id}" && echo "$id"
+              done | wc -l)
+
+  if [ "$FOUND_IDS" = "8" ]; then
+    ok "все 8 записей в MinIO (попытка $i, объектов: $(minio_count "$BUCKET_PATH"))"
+    break
+  fi
+
+  [ "$i" = 60 ] && {
+    echo "--- объекты в ${BUCKET_PATH}: ---"
+    minio_find "$BUCKET_PATH"
+    fail "не все записи в MinIO за 5 минут (найдено id: ${FOUND_IDS}/8)"
+  }
+
+  echo "...попытка $i, найдено id: ${FOUND_IDS}/8, объектов: $(minio_count "$BUCKET_PATH")"
+  sleep 5
+done
+
+echo "== 7. Записи доехали до ClickHouse (v_payments_scd2) =="
+SQL_FOUND="SELECT countIf(is_current = 1 AND is_deleted = 0)
+FROM lake.v_payments_scd2 
+WHERE id IN (${ALL_IDS})"
+echo "SQL> $SQL_FOUND" >&2
+
+for i in $(seq 1 60); do
+  FOUND=$(chq "$SQL_FOUND")
+  [ "$FOUND" = "8" ] && { ok "8 актуальных версий в v_payments_scd2 (попытка $i)"; break; }
+  [ "$i" = 60 ] && fail "записей id=${ALL_IDS} нет в v_payments_scd2 за 5 минут (найдено: ${FOUND})"
+  echo "...попытка $i, найдено: ${FOUND}"
+  sleep 5
+done
+
+echo "== 8. UPDATE: старые версии закрыты, новые settled =="
+SQL_VERBOSE=1 pg -c "UPDATE public.payments SET status = 'settled' WHERE id IN (${ALL_IDS});"
+
+SQL_SCD2="SELECT countIf(is_current = 0 AND status = 'new'),
+                 countIf(is_current = 1 AND status = 'settled')
+          FROM lake.v_payments_scd2 WHERE id IN (${ALL_IDS})"
+echo "SQL> $SQL_SCD2" >&2
+
+for i in $(seq 1 60); do
+  read -r CLOSED CURRENT <<< "$(chq "$SQL_SCD2")"
+  if [ "$CLOSED" = "8" ] && [ "$CURRENT" = "8" ]; then
+    ok "SCD2: старые версии закрыты, новые актуальны (попытка $i)"
+    break
+  fi
+  [ "$i" = 60 ] && fail "SCD2 не сработал за 5 минут: закрытых=${CLOSED}, актуальных=${CURRENT}"
+  echo "...попытка $i, закрытых: ${CLOSED}, актуальных: ${CURRENT}"
+  sleep 5
+done
+
+echo "== 9. Инвариант партиционности: версии одного id — в одной партиции, партиция = (user_id/100 - 1) =="
+SQL_PART="SELECT count() FROM (
+            SELECT id
+            FROM lake.v_payments_scd2
+            WHERE id IN (${ALL_IDS}) AND is_deleted = 0
+            GROUP BY id
+            HAVING uniqExact(kafka_partition) = 1
+               AND uniqExact(user_id) = 1
+               AND any(user_id) = (any(kafka_partition) + 1) * 100)"
+PART_OK=$(SQL_VERBOSE=1 chq "$SQL_PART")
+if [ "$PART_OK" = "8" ]; then
+  ok "у всех 8 id версии в одной партиции, и это расчётная партиция (ключ → партиция стабилен)"
+else
+  fail "инвариант нарушен (совпадающих: ${PART_OK}/8) — сверй формат ключа в pick_id с реальным"
+fi
+
+echo "== 10. DELETE: актуальные версии помечены is_deleted=1 =="
+SQL_VERBOSE=1 pg -c "DELETE FROM public.payments WHERE id IN (${ALL_IDS})"
+SQL_MARKED="SELECT countIf(is_deleted = 1) FROM lake.v_payments_scd2 WHERE id IN (${ALL_IDS})"
+echo "SQL> $SQL_MARKED" >&2
+
+for i in $(seq 1 12); do
+  MARKED=$(chq "$SQL_MARKED")
+  [ "$MARKED" = "8" ] && { ok "DELETE: все 8 версий помечены is_deleted=1 (попытка $i)"; break; }
+  [ "$i" = 12 ] && fail "версии не помечены is_deleted за минуту — проверь sink и водяные знаки"
+  echo "...попытка $i, помечено: ${MARKED}"
+  sleep 5
+done
+
+echo "== 11. Водяные знаки per-partition догнали каждую тронутую партицию =="
+# имя таблицы водяных знаков payments — сверь с orders (watermarks_orders_versions)
+SQL_WM="SELECT countIf(w.kafka_offset >= t.max_offset)
+        FROM (
+          SELECT kafka_partition, max(kafka_offset) AS max_offset
+          FROM lake.v_payments_scd2
+          WHERE id IN (${ALL_IDS})
+          GROUP BY kafka_partition
+        ) AS t
+        INNER JOIN (
+          SELECT kafka_partition, max(kafka_offset) AS kafka_offset
+          FROM lake.watermarks
+          WHERE object_name = 'lake.payments_versions'
+          GROUP BY kafka_partition
+        ) AS w ON w.kafka_partition = t.kafka_partition"
+
+SQL_TOUCHED="SELECT uniqExact(kafka_partition) FROM lake.v_payments_scd2 WHERE id IN (${ALL_IDS})"
+
+WM_OK=$(SQL_VERBOSE=1 chq "$SQL_WM")
+TOUCHED=$(SQL_VERBOSE=1 chq "$SQL_TOUCHED")
+[ "$WM_OK" = "$TOUCHED" ] && ok "водяные знаки догнали все ${TOUCHED} тронутых партиций" \
+                          || fail "водяных знаков хватило на ${WM_OK} из ${TOUCHED} партиций"
+
+
+echo "== 12. Сверка: актуальные версии в CH = строкам в PG =="
+PG_COUNT=$(SQL_VERBOSE=1 pg -tAc 'SELECT count(*) FROM public.payments;')
+CH_COUNT=$(SQL_VERBOSE=1 chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_payments_scd2")
+if [ "$PG_COUNT" = "$CH_COUNT" ]; then
+  ok "актуальных версий в CH: ${CH_COUNT} = PG: ${PG_COUNT}"
+else
+  fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
+fi
+
+echo "E2E PAYMENTS PASSED"
+```
+
+## Сценарий payments
+
+Проверяет то же, что orders, плюс специфичное для 4 партиций:
+
+- предусловие: снапшот payments уже в v_payments_scd2
+  (не меньше 8 актуальных версий);
+- у топика app.public.payments ровно 4 партиции
+  (проверка манифеста KafkaTopic);
+- у sink-группы connect-s3-payments-sink 4 consumer-а,
+  по одному на партицию, все закрепления за реальными
+  member-ами (sink_settled);
+- INSERT 8 записей — по 2 на партицию: id выбираются
+  pick_id так, чтобы хэш ключа (id, user_id) попал
+  в нужную партицию; user_id конвенционально = (part+1)*100;
+- UPDATE status='settled' всех 8 записей: старые версии
+  закрыты, новые актуальны;
+- инвариант партиционности: у каждого id все версии лежат
+  в одной партиции, и это расчётная партиция
+  (kafka_partition = user_id/100 - 1);
+- DELETE: все 8 версий помечены is_deleted=1;
+- водяные знаки: по каждой тронутой партиции watermark из
+  lake.watermarks догнал max(kafka_offset) версий этого прогона;
+- финальная сверка PG = CH, как в orders.
+
+## Утилиты
 
 ```bash
 cat docker/scripts/smoke-utils.sh
@@ -195,212 +794,32 @@ pick_id() {
 }
 ```
 
-`pg` и `chq` — обёртки над `docker exec` для psql и ch-query.
-SQL печатается в **stderr** через `sql_log`: stderr не перехватывается
-`$(pg ...)`, поэтому обёртки безопасно использовать в присваиваниях,
-а DML остаётся видимым в логе.
+## smoke-utils.sh
 
-Гейт: `SQL_VERBOSE=1 <cmd>` печатает SQL, без префикса — молчит.
-В e2e префикс стоит только на DML (INSERT/UPDATE/DELETE);
-SQL полл-запросов печатается один раз через `echo >&2` перед циклом,
-внутри циклов лог чистый — только счётчики попыток.
+Общие функции, подключаемые всеми скриптами:
 
-## Фаза 1 — живость инфраструктуры
+- ok/fail — вывод результата; fail делает exit 1;
+- pg / chq — обёртки docker exec: psql в pg-source и
+  ch-query в clickhouse; SQL печатается в stderr только при
+  SQL_VERBOSE=1 (DML — с печатью, поллинг — молча);
+- poll_http NAME URL [коды] — ожидание HTTP 200 (или из списка)
+  до 5 минут;
+- wait_connectors — все коннекторы и их таски в RUNNING
+  (REST /connectors?expand=status), до 5 минут;
+- kafka_offsets TOPIC — сумма последних офсетов по партициям;
+- sink_settled GROUP N — закрепления группы в стабильном
+  состоянии;
+- minio_alias / minio_find / minio_count / minio_cat — работа
+  с MinIO через mc (алиас local создаётся один раз);
+- kafka_murmur2 KEY NPARTS — воспроизведение партиционера
+  Kafka (Murmur2 по строковому ключу) на bash;
+- pick_id PART START — минимальный id >= START, чей ключ
+  попадает в партицию PART.
 
-```bash
-cat docker/scripts/smoke-checks.sh
-```
-```bash
-#!/usr/bin/env bash
-set -uo pipefail
-set -a; [ -f .env ] && . ./.env; set +a
-source scripts/smoke-utils.sh
-
-echo "== 1. Init-контейнеры завершились успешно =="
-for c in trino-config-init hue-config-init clickhouse-config-init minio-init; do
-  state=$(docker inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c" 2>/dev/null || echo missing)
-  [ "$state" = "exited/0" ] && ok "$c" || fail "$c: $state"
-done
-
-echo "== 2. Trino: каталоги и живой запрос =="
-if poll_http "Trino" "http://localhost:8080/v1/info"; then
-  catalogs=""
-  for _ in $(seq 1 60); do
-    catalogs=$(docker exec trino trino --execute 'SHOW CATALOGS' 2>&1) \
-      && [ -n "$catalogs" ] && break
-    sleep 5
-  done
-  echo "SHOW CATALOGS: $catalogs"
-  for cat in ${EXPECTED_CATALOGS:-hive iceberg system}; do
-    echo "$catalogs" | grep -qw "$cat" \
-      && ok "Каталог $cat присутствует" \
-      || fail "Каталога $cat нет"
-  done
-fi
-
-echo "== 3a. ClickHouse =="
-if poll_http "ClickHouse HTTP" "http://localhost:8123/ping"; then
-  [ "$(curl -s "http://localhost:8123/?user=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}" --data 'SELECT 1')" = "1" ] \
-    && ok "SELECT 1" || fail "SELECT 1 не вернул 1"
-fi
-
-echo "== 3b. ClickHouse: снапшот в orders_versions с нулевым оффсетом =="
-for i in $(seq 1 24); do
-  STATE=$(SQL_VERBOSE=1 chq "SELECT count(), ifNull(min(kafka_offset), -1), ifNull(max(kafka_offset), -1)
-               FROM lake.orders_versions") || STATE="0 -1 -1"
-  read -r CNT MIN_OFF MAX_OFF <<< "$STATE"
-  if [ "$MIN_OFF" = "0" ]; then
-    ok "снапшот в orders_versions: min(kafka_offset)=0 (попытка $i, строк: $CNT)"
-    break
-  fi
-  [ "$i" = 24 ] && fail "в orders_versions нет оффсета 0 за 2 минуты; состояние: строк=$CNT, min=$, max=$"
-  echo "...попытка $i/24: строк=$CNT, min=${MIN_OFF}, max=${MAX_OFF}"
-  sleep 5
-done
-
-echo "== 4. PostgreSQL (pg-source) =="
-if docker exec pg-source pg_isready >/dev/null 2>&1; then
-  ok "pg_isready"
-else
-  fail "pg-source не принимает соединения"
-fi
-
-SELECT1=$(SQL_VERBOSE=1 pg -tAc 'SELECT 1')
-[ "$SELECT1" = "1" ] && ok "SELECT 1 через psql" || fail "psql SELECT 1 не прошёл"
-
-ORDERS_COUNT=$(SQL_VERBOSE=1 pg -tAc 'SELECT count(*) FROM public.orders;')
-if [ -n "$ORDERS_COUNT" ]; then
-  ok "public.orders доступна, строк: $ORDERS_COUNT"
-  SQL_VERBOSE=1 pg -c 'SELECT id, customer_id, amount, status, updated_at FROM public.orders ORDER BY id LIMIT 5;'
-else
-  fail "public.orders недоступна"
-fi
-
-echo "== 5. Kafka Connect =="
-if poll_http "Connect REST" "http://localhost:8083/connector-plugins"; then
-  plugins=$(curl -s http://localhost:8083/connector-plugins)
-  echo "$plugins" | grep -q "PostgresConnector" \
-    && ok "Debezium Postgres в списке плагинов" \
-    || fail "Debezium Postgres не найден: $plugins"
-fi
-
-echo "== 6. MinIO =="
-poll_http "MinIO health" "http://localhost:9000/minio/health/live"
-
-echo "== 7. Kafka: брокер отвечает =="
-if docker exec kafka kafka-topics --bootstrap-server localhost:9092 --list >/dev/null 2>&1; then
-  ok "kafka-topics --list"
-else
-  fail "kafka-topics недоступен"
-fi
-
-echo "== 8. Hue =="
-poll_http "Hue" "http://localhost:8888/" "302"
-
-echo "SMOKE CHECKS PASSED"
-```
-
-Секции скрипта:
-
-1. init-контейнеры завершились с кодом 0;
-2. Trino: HTTP, каталоги hive/iceberg/system;
-3. ClickHouse: HTTP и SELECT 1; снапшот в `orders_versions` ждёт
-   `min(kafka_offset) = 0` — признак, что водяной знак снят с нуля
-   и refreshable MV не пропустит ранние записи;
-4. PostgreSQL: pg_isready, SELECT 1, содержимое `public.orders`;
-5. Kafka Connect: REST и плагин Debezium в списке;
-6. MinIO health;
-7. Kafka: брокер отвечает;
-8. Hue.
-
-Из коробки в источнике 10 записей (02-table-orders.sql);
-после первого refresh MV все видны в `v_orders_scd2`
-как `is_current=1, is_deleted=0`.
-
-## Фаза 2 — e2e DML-тест
-
-```bash
-cat docker/scripts/smoke-e2e.sh
-```
-```bash
-ОШИБКА ВЫПОЛНЕНИЯ КОМАНДЫ: [cat docker/scripts/smoke-e2e.sh] → cat: docker/scripts/smoke-e2e.sh: No such file or directory
-```
-
-## Инварианты e2e
-
-- **Чётность DML.** flush.size = 2: каждый DML-шаг обязан давать
-  чётное число CDC-записей, иначе одиночная запись повиснет
-  в буфере sink'а до ротации. INSERT, UPDATE и DELETE идут по 2 строки.
-- **Уникальные id между прогонами.** e2e нетто-нейтрален
-  (INSERT + DELETE): PG после прогона откатывается, а SCD2 копится.
-  id берутся как `max(max(PG), max(orders_versions)) + 1` —
-  без этого шаги UPDATE/DELETE видят версии прошлых прогонов
-  и полл-цикл не сходится никогда.
-- **Свежая запись ≠ надгробие.** Шаг 6 проверяет
-  `is_current = 1 AND is_deleted = 0` — актуальную живую версию,
-  а не tombstone прошлого прогона.
-- **Финальная сверка** сравнивает `count(*)` в PG и
-  `countIf(is_current = 1 AND is_deleted = 0)` в CH —
-  удалённые строки не считаются в обоих хранилищах,
-  поэтому сверка остаётся честной и после DELETE.
-
-Полный SQL-лог на отладке: `SQL_VERBOSE=1 bash scripts/smoke-e2e.sh`.
-
-Если e2e падает:
-1. статусы коннекторов: `curl -s localhost:8083/connectors?expand=status | jq '.[].status.connector.state'`
-2. refresh MV: `SELECT * FROM system.view_refreshes WHERE view = 'orders_versions_mv'`
-3. логи: `docker compose logs connect --tail=50`
-
-## CI прогон
-
-```bash
-cat .github/workflows/smoke.yml
-```
-```yaml
-name: smoke
-
-on:
-  push:
-    branches: [main]
-  # pull_request:
-  workflow_dispatch:
-
-jobs:
-  smoke:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: docker
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Create .env (значения только для smoke, не продовые)
-        run: cp .env.example .env
-
-      - name: Start stack from scratch
-        run: |
-          docker compose down -v --remove-orphans || true
-          docker compose up -d
-
-      - name: Smoke checks
-        run: bash scripts/smoke-checks.sh
-
-      - name: Smoke apply connectors
-        run: bash scripts/smoke-apply-connectors.sh
-      
-      - name: Smoke e2e orders
-        run: bash scripts/smoke-e2e-orders.sh
-
-      - name: Smoke e2e payments
-        run: bash scripts/smoke-e2e-payments.sh
-
-      - name: Dump logs on failure
-        if: failure()
-        run: docker compose logs --tail=100
-```
-
-Workflow поднимает стенд с нуля: создаёт .env со стендовыми
-значениями, `docker compose up -d`, ожидание готовности сервисов,
-затем обе фазы. При падении дампит логи контейнеров (шаг
-Dump logs on failure). Типичное время — около 3.5 минут.
+> [!WARNING]
+> Локальный запуск: bash scripts/smoke-checks.sh и далее по
+> порядку из docker/ при поднятом стенде и заполненном .env
+> (скрипты читают переменные из .env сами). e2e-скрипты можно
+> гонять повторно на живом стенде без down -v — они нетто-нейтральны.
+> Полный прогон с нуля: docker compose down -v --remove-orphans
+> && docker compose up -d, затем четыре скрипта.

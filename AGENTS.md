@@ -21,10 +21,11 @@ uv run docs-gen --config docs/docs.yml
 ## Структура
 - `connectors/` — Jikkou YAML-манифесты коннекторов Kafka Connect
 - `docker/compose.yaml` — единственный compose-файл
-- `docker/etc/**/*.tpl` — шаблоны конфигов, рендерятся через envsubst в init-сервисах
+- `docker/etc/**/*.tpl` - шаблоны конфигов, рендерятся init-сервисами через render.sh (см. [docs/BUILD.md](docs/BUILD.md))
 - `docker/init/<service>/` — SQL и sh-раннеры, исполняются entrypoint'ом образа или CLI
 - `docker/scripts/` — shell-скрипты отдельных init-сервисов (envsubst, wait-loop, mc, hue CLI)
 - `docker/build/Dockerfile.connect` — сборка образа Connect с S3 плагином
+- `docker/build/Dockerfile.render` — сборка образа-шаблонизатора (render)
 - `docker/jikkou/` — конфигурация jikkou (contexts.json + application.conf)
 - `docs/*.md` - автоматически сгенерированная документация с помощью [docs-gen](https://github.com/xxxyyy-97/docs-gen) на основе манифеста `docs/docs.yml`
 
@@ -43,7 +44,11 @@ uv run docs-gen --config docs/docs.yml
 ## Критические правила
 ### Compose
 - Init-сервисы: `restart: "no"`, `entrypoint: ["/bin/sh", "/scripts/init.sh"]`. Скрипт монтируется из `docker/scripts/`.
-- Шаблоны `.tpl` рендерятся отдельными alpine-сервисами с `apk add gettext && envsubst`. Образы приложений (trino, clickhouse, hue) не имеют envsubst.
+- Конфиг-сервисы (trino-config-init, clickhouse-config-init, hue-config-init)
+  работают на образе lakehouse/render:local; шаблонизатор подключается через
+  `. /usr/local/bin/render.sh`. Образы приложений (trino, clickhouse, hue)
+  шаблонизатора не содержат — рендер только через отдельный init.
+- **отключённые шаблоны помечаются суффиксом** `.disabled` (iceberg_hms.properties.tpl.disabled) — glob *.tpl их не захватывает.
 
 ### ClickHouse
 - S3 engine НЕ поддерживает MATERIALIZED/ALIAS/EPHEMERAL колонки. Вычисляемые поля делай через VIEW.
@@ -52,7 +57,8 @@ uv run docs-gen --config docs/docs.yml
 - `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"` обязателен — иначе init выполнится только на пустом томе.
 
 ### SCD2
-- Таблица версий: `ReplacingMergeTree(kafka_offset)` с `ORDER BY (id, valid_from)`. Не добавляй kafka_offset в ORDER BY таблицы — одинаковый commit_ts означает одну транзакцию, промежуточные состояния ненаблюдаемы и должны схлопываться.
+- Таблица версий: `ReplacingMergeTree(kafka_offset)` с `ORDER BY (id, valid_from)`.
+Не добавляй kafka_offset в ORDER BY таблицы — одинаковый commit_ts означает одну транзакцию, промежуточные состояния ненаблюдаемы и должны схлопываться.
 - View: `lead(valid_from - INTERVAL 1 MILLISECOND, 1, sentinel)` — вычитание ВНУТРИ lead, не снаружи. Иначе sentinel модифицируется и is_current ломается.
 - Sentinel: `toDateTime64('2299-12-31 00:00:00', 3, 'UTC')`. В CH 25.8 DateTime64(3) каппится на 2299, не 9999.
 - Refreshable MV: обязательно `APPEND TO`. Без APPEND каждый refresh заменяет содержимое таблицы → история теряется.
@@ -66,15 +72,12 @@ uv run docs-gen --config docs/docs.yml
 - S3 sink: ParquetFormat НЕ работает с JsonConverter. Только AvroConverter/ProtobufConverter/JsonSchemaConverter. Для NDJSON используй JsonFormat.
 - flush.size и rotate.schedule.interval.ms тюнятся под нагрузку. Стенд: 10/5000. Продакшен: 1000/60000.
 
-### Smoke e2e (scripts/smoke-e2e.sh)
-- Каждый DML-шаг обязан давать ЧЁТНОЕ число CDC-записей (flush.size=2 на стенде):
-  одиночная запись повиснет в буфере sink'а до ротации. INSERT, UPDATE и DELETE идут по 2 строки.
-- id для INSERT берутся как max(max(PG), max(lake.orders_versions)) + 1:
-  e2e нетто-нейтрален (INSERT + DELETE), PG после прогона откатывается,
-  а SCD2 копится. Без этого поллы шагов UPDATE/DELETE видят версии прошлых
-  прогонов и никогда не сходятся.
-- Проверка актуальной записи всегда с is_deleted = 0 (шаг 6 e2e):
-  is_current = 1 без этого фильтра может совпасть с tombstone прошлого прогона.
+### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh)
+- Порядок: checks → apply → e2e. checks проверяет ТОЛЬКО доступность
+  сервисов — данных в CH ещё нет, коннекторы не применены. Не добавляй
+  в checks ожидание снапшота/данных.
+- Предусловие снапшота (min(kafka_offset)=0) проверяется в e2e-orders,
+  после apply.
 
 ### Обёртки pg/chq и печать SQL (scripts/smoke-utils.sh)
 - SQL печатается в stderr (echo >&2): stdout перехватывается $(pg ...) —

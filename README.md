@@ -24,8 +24,8 @@ CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал
 
 ```bash
 cd docker
-cp .env.example .env        # заполни пароли
-docker compose up -d         # поднять все сервисы
+cp .env.example .env        # значения из example рабочие (так стартует CI); правь под себя по желанию
+docker compose up -d        # поднять все сервисы
 ```
 Подожди 1–2 минуты, пока отработают init-контейнеры. Проверка:
 ```bash
@@ -38,9 +38,15 @@ docker compose run --rm jikkou apply --files connectors/
 > После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
 > Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~5 секунд.
 
-Проверка работоспособности — автоматизированный [смоук-тест](docs/SMOKE_TEST.md).
-(`scripts/smoke-checks.sh` + `scripts/smoke-e2e.sh`), гоняется в CI
-([.github/workflows/smoke.yml](.github/workflows/smoke.yml)).
+Проверка работоспособности — автоматизированный [смоук-тест](docs/SMOKE_TEST.md),
+локально после поднятия стенда:
+```bash
+bash scripts/smoke-checks.sh             # init-контейнеры завершились, сервисы отвечают
+bash scripts/smoke-apply-connectors.sh   # jikkou apply (идемпотентно)
+bash scripts/smoke-e2e-orders.sh         # снапшот → INSERT → Kafka → MinIO → CH → UPDATE → DELETE
+bash scripts/smoke-e2e-payments.sh       # то же для payments + партиционность и водяные знаки
+```
+Тот же набор гоняется в CI ([.github/workflows/smoke.yml](.github/workflows/smoke.yml)).
 
 ## Документация
 Вся техническая документация находится в папке [docs/](docs/) и генерируется автоматически из манифеста [docs/docs.yml](docs/docs.yml) инструментом [https://github.com/xxxyyy-97/docs-gen](https://github.com/xxxyyy-97/docs-gen).
@@ -48,7 +54,7 @@ docker compose run --rm jikkou apply --files connectors/
 ## Сервисы
 Подробную таблицу образов и портов смотрите в [docs/INFRASTRUCTURE.md#состав-стенда](docs/INFRASTRUCTURE.md#состав-стенда).
 
-Креды описаны в [docs/INFRASTRUCTURE.md#шаблон-переменных-окружения](docs/INFRASTRUCTURE.md#шаблон-переменных-окружения)
+Креды описаны в [docs/INFRASTRUCTURE.md#шаблон-переменных-окружения](docs/INFRASTRUCTURE.md#шаблон-переменных-окружения).
 
 ## Подключение
 ### Trino (DBeaver)
@@ -60,7 +66,15 @@ Host: `localhost`, Port: `8080`, User: любое, Password: пусто, Schema:
 ### Hue
 `http://localhost:8888`, вход: `HUE_ADMIN_USER`/`HUE_ADMIN_PASSWORD` из `.env`.
 
+### Kafka UI
+`http://localhost:8085`, кластер `local`, коннекторы видны во вкладке Connectors (адрес connect уже прописан в env сервиса).
+
 ### CDC журнал в ClickHouse
+Проверить удобно обёрткой ch-query:
+```bash
+docker exec -it clickhouse ch-query 'SELECT * FROM lake.v_orders_scd2 WHERE is_current = 1 AND is_deleted = 0'
+```
+или запросами из клиента
 ```bash
 SELECT * FROM lake.v_orders_scd2
 WHERE is_current = 1 AND is_deleted = 0;                      -- текущее состояние (SCD2)
@@ -70,9 +84,7 @@ WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to
   AND is_deleted = 0;
 ```
 SCD2 обновляется автоматически (refresh MV каждые 2 секунды) после применения коннекторов.
-Подробности:
-- [docs/CLICKHOUSE_CDC.md](docs/CLICKHOUSE_CDC.md)
-- [docs/CLICKHOUSE_SCD2.md](docs/CLICKHOUSE_SCD2.md)
+Подробности: [docs/CLICKHOUSE_CONFIG.md](docs/CLICKHOUSE_CONFIG.md)
 
 ## Сброс
 ```bash

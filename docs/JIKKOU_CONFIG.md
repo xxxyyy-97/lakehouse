@@ -1,11 +1,26 @@
 path: ~/projects/lakehouse/docs/JIKKOU_CONFIG.md
 description:
-Конфигурация jikkou: контексты и подключение к Kafka Connect.
+Конфигурация jikkou: контексты, подключение к Kafka и Kafka Connect,
+применение манифестов из connectors/.
 
 
 ----------
 
-## Выбор конфигурации (contexts.json)
+## Роль jikkou в стенде
+
+jikkou — GitOps-инструмент для Kafka: по манифестам из connectors/
+он создаёт топики и управляет коннекторами Kafka Connect
+(validate/diff/apply). Манифесты описаны в
+[DEBEZIUM](DEBEZIUM.md), применение в smoke-тесте —
+[SMOKE_TEST](SMOKE_TEST.md).
+
+Сервис объявлен в compose с профилем tools: при обычном
+docker compose up -d он не стартует, запускается только
+разово через docker compose run --rm (зависимость
+от connect с condition: service_healthy гарантирует,
+что REST Connect уже отвечает).
+
+## Контексты (contexts.json)
 
 ```bash
 cat docker/jikkou/contexts.json
@@ -20,7 +35,12 @@ cat docker/jikkou/contexts.json
 }
 ```
 
-## Подключение к кластеру (application.conf)
+Один контекст local — текущий по умолчанию; он указывает на
+файл конфигурации /work/application.conf, смонтированный
+в контейнер. Переменная JIKKOUCONFIG в compose задаёт
+путь к этому файлу.
+
+## Подключение к кластерам (application.conf)
 
 ```bash
 cat docker/jikkou/application.conf
@@ -59,6 +79,26 @@ jikkou {
 }
 ```
 
+## Что включено в application.conf
+
+Три провайдера, два из них активны:
+
+- provider.kafka — включён: нужен для манифестов KafkaTopic,
+  в первую очередь app.public.payments на 4 партиции.
+  bootstrap.servers = kafka:9092 — адрес внутри docker-сети,
+  не localhost: jikkou запускается в контейнере того же проекта;
+- provider.kafkaconnect — включён: кластер local
+  с url http://connect:8083. Имя local совпадает
+  с label kafka.jikkou.io/connect-cluster: "local" во всех
+  манифестах KafkaConnector — по нему jikkou понимает,
+  к какому кластеру Connect применять коннектор;
+- provider.schemaregistry — выключен: Schema Registry
+  в стенде нет, а коннекторы работают без схем реестра
+  (JsonConverter, schema.compatibility: NONE, см.
+  [DEBEZIUM](DEBEZIUM.md)). Если провайдер не отключить,
+  CLI при запуске будет пытаться соединяться с несуществующим
+сервисом.
+
 ## Применение манифестов
 
 ```bash
@@ -67,4 +107,19 @@ docker compose run --rm jikkou validate --files connectors/
 docker compose run --rm jikkou diff     --files connectors/
 docker compose run --rm jikkou apply    --files connectors/
 ```
-Alias для удобства: `alias jikkou='docker compose run --rm jikkou'`
+
+validate проверяет манифесты без изменений в кластере,
+diff показывает расхождение с текущим состоянием,
+apply приводит кластер к описанному состоянию. Путь
+connectors/ — это /work/connectors внутри контейнера:
+в compose папка ../connectors смонтирована в working_dir
+/work, поэтому манифесты всегда берутся из репозитория,
+без копирования в образ.
+
+Alias для удобства:
+```bash
+alias jikkou='docker compose run --rm jikkou'
+```
+
+В CI тот же apply выполняет smoke-apply-connectors.sh
+([SMOKE_TEST](SMOKE_TEST.md)).

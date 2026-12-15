@@ -13,19 +13,28 @@
 Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
 включая CDC pipeline (PostgreSQL → Debezium → Kafka → S3).
 
+### Порядок чтения для нового читателя:
+- [INFRASTRUCTURE](./INFRASTRUCTURE.md) — обзор стенда и состав сервисов;
+- [BUILD](./BUILD.md) — сборка образов;
+- [SMOKE_TEST](./SMOKE_TEST.md) — как поднять стенд и убедиться, что он работает.
+Остальные документы — детализация по каждому компоненту, читать можно в любом порядке.
+
 ## Содержание
 
 | Файл | Описание |
 | --- | --- |
-| [INFRASTRUCTURE.md](./INFRASTRUCTURE.md) | в этом файле раскрыта инфраструктура проекта. |
-| [DEBEZIUM.md](./DEBEZIUM.md) | Конфигурация Debezium source и S3 sink коннекторов. Манифесты управляются через jikkou. |
-| [CDC_SOURCE_INIT.md](./CDC_SOURCE_INIT.md) | Init-скрипты источника CDC: роль debezium, таблица orders, publication. |
-| [JIKKOU_CONFIG.md](./JIKKOU_CONFIG.md) | Конфигурация jikkou: контексты и подключение к Kafka Connect. |
-| [CONNECT_BUILD.md](./CONNECT_BUILD.md) | Сборка образа Kafka Connect с S3 sink плагином. |
-| [CLICKHOUSE_CDC.md](./CLICKHOUSE_CDC.md) | ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine, общая таблица водяных... |
-| [CH_QUERY.md](./CH_QUERY.md) | Обёртка над clickhouse-client для выполнения запросов из docker exec. Автоматически подставляет к... |
-| [SMOKE_TEST.md](./SMOKE_TEST.md) | Смоук-проверка стенда и e2e-тест CDC pipeline. Живость сервисов → сквозной прогон INSERT/UPDATE/D... |
-| [PROJECT_TREE.md](./PROJECT_TREE.md) | в этом файле сохранена структура проекта lakehouse. |
+| [INFRASTRUCTURE.md](./INFRASTRUCTURE.md) | Обзор стенда: как ходят данные, состав сервисов и init-контейнеров, compose-файл, переменные окру... |
+| [DEBEZIUM.md](./DEBEZIUM.md) | Манифесты Kafka Connect (connectors/): Debezium-источники из PostgreSQL (orders, payments) и S3 s... |
+| [SOURCE_CONFIG.md](./SOURCE_CONFIG.md) | Инициализация CDC-источника: контейнер pg-source (postgres:17, wal_level=logical). Init-скрипты с... |
+| [JIKKOU_CONFIG.md](./JIKKOU_CONFIG.md) | Конфигурация jikkou: контексты, подключение к Kafka и Kafka Connect, применение манифестов из con... |
+| [BUILD.md](./BUILD.md) | Сборка образов стенда: Dockerfile.connect (Kafka Connect с S3-плагином) и Dockerfile.render (база... |
+| [CLICKHOUSE_CONFIG.md](./CLICKHOUSE_CONFIG.md) | ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine, общая таблица водяных... |
+| [MINIO_CONFIG.md](./MINIO_CONFIG.md) | Инициализация MinIO: контейнер minio-init дожидается старта сервера, создаёт бакет warehouse и кл... |
+| [TRINO_CONFIG.md](./TRINO_CONFIG.md) | Конфигурация и инициализация Trino: рендер каталогов (hive с file-metastore на MinIO и iceberg с ... |
+| [HUE_CONFIG.md](./HUE_CONFIG.md) | Конфигурация и инициализация Hue: рендер hue.ini (БД на iceberg-db, интерпретатор Trino) и создан... |
+| [ICEBERG_CONFIG.md](./ICEBERG_CONFIG.md) | iceberg-db (PostgreSQL): хранилище метаданных — таблицы JDBC-каталога Iceberg для Trino и отдельн... |
+| [SMOKE_TEST.md](./SMOKE_TEST.md) | Автоматический сквозной тест: развертывание стенда с нуля, доступность сервисов, применение конне... |
+| [PROJECT_TREE.md](./PROJECT_TREE.md) | Снимок структуры проекта lakehouse (tree -a -I '.git|.env|deprecated') с картой: какой документ о... |
 
 ---
-*Последняя генерация: 2026-12-13 19:09*
+*Последняя генерация: 2026-12-15 21:35*

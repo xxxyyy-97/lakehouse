@@ -86,6 +86,7 @@ services:
     restart: unless-stopped
 
   connect:
+    image: lakehouse/connect:local
     build:
       context: ./build
       dockerfile: Dockerfile.connect

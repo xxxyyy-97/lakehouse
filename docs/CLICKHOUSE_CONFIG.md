@@ -1,9 +1,11 @@
-path: ~/projects/lakehouse/docs/CLICKHOUSE_CDC.md
+path: ~/projects/lakehouse/docs/CLICKHOUSE_CONFIG.md
 description:
 ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
 общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
-и SCD2-витрины для orders и payments. Все объекты создаются init-скриптами
-при старте ClickHouse, ручное вмешательство не требуется.
+и SCD2-витрины для orders и payments. Плюс рендер s3-конфига
+clickhouse-config-init'ом и обёртка ch-query для docker exec.
+Все объекты создаются init-скриптами при старте ClickHouse,
+ручное вмешательство не требуется.
 
 
 ----------
@@ -21,7 +23,70 @@ PG commit → Debezium → Kafka → S3 sink (≤2s) → *_hist (S3 engine)
 пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (02),
 потом обвязка объектов (03, 04).
 
-## Тестовый Iceberg объект
+Конфигурация и скрипты делятся на три части: шаблон S3-конфига,
+который рендерится при старте (ниже), init-SQL и обёртка ch-query
+для ручных запросов.
+
+## Конфигурация контейнеров
+
+Два контейнера:
+- clickhouse-config-init (образ lakehouse/render:local, см.
+  [BUILD](BUILD.md)) рендерит /etc/clickhouse/*.tpl в volume
+  clickhouse-config-runtime (→ /etc/clickhouse-server/config.d)
+  и завершается;
+- clickhouse монтирует этот volume read-only и не стартует,
+  пока init не завершился успешно (condition:
+  service_completed_successfully в compose).
+
+## clickhouse-config-init.sh
+
+```bash
+cat docker/scripts/clickhouse-config-init.sh
+```
+```bash
+#!/bin/sh
+set -eu
+
+. /usr/local/bin/render.sh
+
+for tpl in /templates/*.tpl; do
+  out="/etc/clickhouse-server/config.d/$(basename "$tpl" .tpl)"
+  echo "Rendering $tpl -> $out"
+  render "$tpl" "$out"
+done
+
+ls -la /etc/clickhouse-server/config.d
+```
+
+Тот же шаблонизатор, что у Trino и Hue: `. /usr/local/bin/render.sh`
+и перебор /templates/*.tpl (см. [BUILD](BUILD.md)).
+Имя выходного файла = имя шаблона без .tpl.
+
+## s3-minio.xml.tpl
+
+```bash
+cat docker/etc/clickhouse/s3-minio.xml.tpl
+```
+```bash
+<clickhouse>
+    <s3>
+        <minio_local>
+            <endpoint>http://minio:9000/warehouse/</endpoint>
+            <access_key_id>${MINIO_ROOT_USER}</access_key_id>
+            <secret_access_key>${MINIO_ROOT_PASSWORD}</secret_access_key>
+            <region>us-east-1</region>
+        </minio_local>
+    </s3>
+</clickhouse>
+```
+
+### Описание шаблона
+
+| Файл | Тип | Назначение | Обновление |
+| --- | --- | --- | --- |
+| s3-minio.xml | конфиг ClickHouse (config.d) | named collection minio_local: endpoint бакета warehouse и креды MinIO для движков S3 | рендерится при каждом старте init-контейнера |
+
+## Демо-таблица над Iceberg
 
 ```bash
 cat docker/init/clickhouse/01-orders_s3.sql
@@ -45,8 +110,9 @@ ENGINE = S3('http://minio:9000/warehouse/demo/orders-*/data/*.parquet', 'Parquet
 | lake.orders_s3 | S3 engine, Parquet | демо-чтение Parquet-файлов Iceberg из MinIO напрямую ClickHouse-ом | озерный путь, вне CDC-цепочки | статичен; данные пишет Trino, не этот скрипт |
 
 Единственный объект файла с CDC не связан: orders_s3 смотрит на те же Parquet-файлы
-Iceberg-таблицы orders, которые пишет Trino. Нужен для проверки интероперабельности
-озерного пути (Trino пишет — ClickHouse читает тот же бакет) и тестов S3 engine.
+Iceberg-таблицы orders, которые пишет Trino (см. [TRINO_CONFIG](TRINO_CONFIG.md)).
+Нужен для проверки интероперабельности озерного пути (Trino пишет —
+ClickHouse читает тот же бакет) и тестов S3 engine.
 
 ## Общая таблица водяных знаков
 
@@ -218,6 +284,11 @@ S3 engine не поддерживает MATERIALIZED/ALIAS колонки.
 
 Запросы к журналу делай через views, а не напрямую к orders_hist.
 
+Схема журнала соответствует выходу sink-коннектора: после transforms
+записи плоские, поля op_raw/src_lsn/commit_ts_ms/src_xid/is_deleted
+добавлены rename-проходом, kafka_offset/partition — meta-проходом,
+kafka_ts_ms — ts-проходом (см. [DEBEZIUM](DEBEZIUM.md)).
+
 Механика SCD2:
 - valid_from = commit_ts из Debezium, valid_to = lead(valid_from - 1ms):
   интервалы закрытые `[valid_from, valid_to]`, BETWEEN работает без дублей на границах;
@@ -349,14 +420,14 @@ ORDER BY h.id, h.kafka_offset;
 | lake.v_payments_hist | VIEW | те же вычисляемые поля, что у v_orders_hist | между журналом и MV загрузки | пересчёт на чтении |
 | lake.payments_versions | ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from), PARTITION BY toYYYYMM(valid_from) | таблица версий бизнес-атрибутов для SCD2 | приёмник MV загрузки | дописывается refresh'ем MV |
 | lake.watermarks_payments_versions_mv | MV TO lake.watermarks | снимает воду: object_name = 'lake.payments_versions' | после payments_versions | пишет при каждом refresh |
-| lake.v_payments_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
 | lake.payments_versions_mv | MV REFRESH EVERY 2 SECOND APPEND | инкрементальная загрузка: записи журнала сверх per-partitionной воды, op IN ('I','U','D','R') | v_payments_hist → payments_versions | авто-refresh каждые 2 секунды |
+| lake.v_payments_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
 
 Ключевые отличия payments от orders:
 
 - топик app.public.payments четырёхпартиционный, ключ — пара (id, user_id):
   и журнальный путь `partition=*`, и per-partitionная вода из файла 02 обязательны
-— у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
+  — у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
 - payments_versions партиционирована по месяцу valid_from:
   при росте объёма старые месяцы можно дропать без перезаливки;
 - аналога v_orders_current нет — актуальное состояние читается
@@ -368,4 +439,76 @@ FROM lake.v_payments_scd2
 WHERE is_current = 1 AND is_deleted = 0
 ORDER BY kafka_partition;
 ```
-Смоук-проверки этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).
+
+## ch-query.sh — обёртка над clickhouse-client
+
+```bash
+cat docker/scripts/ch-query.sh
+```
+```bash
+#!/bin/sh
+set -eu
+
+RAW=0
+case "$1" in
+  --raw|-r) RAW=1; shift ;;
+esac
+
+SQL="$*"
+
+if [ "$RAW" -eq 0 ]; then
+  case "$SQL" in
+    *FORMAT\ *|*FORMAT\t*|*format\ *) ;;
+    *) SQL="$SQL FORMAT PrettyCompact" ;;
+  esac
+fi
+
+clickhouse-client \
+  --user "$CLICKHOUSE_USER" \
+  --password "$CLICKHOUSE_PASSWORD" \
+  --multiquery \
+  --query "$SQL"
+```
+
+## Использование ch-query
+
+Скрипт смонтирован в контейнер clickhouse как `/usr/local/bin/ch-query`
+(volumes сервиса clickhouse в compose). Креды берутся из
+\$CLICKHOUSE_USER / \$CLICKHOUSE_PASSWORD (env контейнера).
+
+**Один запрос (авто FORMAT PrettyCompact):**
+```bash
+docker exec -it clickhouse ch-query 'SELECT count() FROM lake.v_orders_hist'
+```
+**Несколько запросов (--raw отключает авто FORMAT):**
+```bash
+docker exec -it clickhouse ch-query --raw \
+  "SELECT count() AS hist_rows FROM lake.v_orders_hist;
+   SELECT count() AS scd2_rows FROM lake.v_orders_scd2;"
+```
+**Явный FORMAT (автоподстановка пропускается):**
+```bash
+docker exec -it clickhouse ch-query 'SELECT * FROM lake.v_orders_scd2 FORMAT Vertical'
+```
+SQL всегда в кавычках — иначе shell разобьёт на аргументы по пробелам.
+
+## Healthcheck
+
+Скрипт используется в healthcheck сервиса clickhouse:
+```yaml
+healthcheck:
+  test: ["CMD-SHELL", "ch-query --raw 'SELECT 1'"]
+```
+
+> [!WARNING]
+> Скрипт монтируется с хоста, а не копируется в образ: бит исполнения
+> обязателен и в рабочей копии, и в git-индексе (иначе fresh clone
+> в CI соберёт контейнер без исполняемого /usr/local/bin/ch-query).
+> Все три команды — из директории docker/:
+> ```bash
+> chmod +x scripts/ch-query.sh
+> git add scripts/ch-query.sh
+> git update-index --chmod=+x scripts/ch-query.sh
+> ```
+
+Сквозная проверка этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).

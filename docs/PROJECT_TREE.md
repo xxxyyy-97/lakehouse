@@ -1,14 +1,23 @@
 path: ~/projects/lakehouse/docs/PROJECT_TREE.md
 description:
-в этом файле сохранена структура проекта lakehouse.
+Снимок структуры проекта lakehouse (tree -a -I '.git|.env|deprecated')
+с картой: какой документ описывает каждую часть репозитория.
 
 
 ----------
 
-## Особенности структуры
+## Как устроен снимок
+
+Дерево генерируется docs-gen при сборке документации, поэтому
+PROJECT_TREE.md не видит сам себя: tree выполняется до записи
+файла. Исключения в фильтре: .git, рабочий .env (в отличие от
+.env.example, который в репозитории есть) и каталог deprecated —
+под него зарезервирован фильтр на случай появления
+
+## Структура проекта
 
 ```bash
-tree -a -I '.git|deprecated'
+tree -a -I '.git|.env|deprecated'
 ```
 ```bash
 .
@@ -25,7 +34,6 @@ tree -a -I '.git|deprecated'
 │   ├── s3-orders-sink.yaml
 │   └── s3-payments-sink.yaml
 ├── docker
-│   ├── .env
 │   ├── .env.example
 │   ├── build
 │   │   ├── Dockerfile.connect
@@ -79,17 +87,37 @@ tree -a -I '.git|deprecated'
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
 └── docs
-    ├── CDC_SOURCE_INIT.md
-    ├── CH_QUERY.md
-    ├── CLICKHOUSE_CDC.md
-    ├── CONNECT_BUILD.md
+    ├── BUILD.md
+    ├── CLICKHOUSE_CONFIG.md
     ├── DEBEZIUM.md
+    ├── HUE_CONFIG.md
+    ├── ICEBERG_CONFIG.md
     ├── INFRASTRUCTURE.md
     ├── JIKKOU_CONFIG.md
+    ├── MINIO_CONFIG.md
     ├── PROJECT_TREE.md
     ├── README.md
     ├── SMOKE_TEST.md
+    ├── SOURCE_CONFIG.md
+    ├── TRINO_CONFIG.md
     └── docs.yml
 
-19 directories, 60 files
+19 directories, 62 files
 ```
+
+## Что где документировано
+
+| Путь | Документ |
+| --- | --- |
+| connectors/ | [DEBEZIUM](DEBEZIUM.md) |
+| docker/build/, docker/scripts/render.sh | [BUILD](BUILD.md) |
+| docker/compose.yaml | [INFRASTRUCTURE](INFRASTRUCTURE.md) |
+| docker/jikkou/ | [JIKKOU_CONFIG](JIKKOU_CONFIG.md) |
+| docker/init/source/ | [SOURCE_CONFIG](SOURCE_CONFIG.md) |
+| docker/init/trino/, docker/etc/trino/, trino-config-init.sh, trino-init.sh | [TRINO_CONFIG](TRINO_CONFIG.md) |
+| docker/etc/hue/, hue-config-init.sh, hue-user-init.sh | [HUE_CONFIG](HUE_CONFIG.md) |
+| docker/init/iceberg/ | [ICEBERG_CONFIG](ICEBERG_CONFIG.md) |
+| docker/init/clickhouse/, docker/etc/clickhouse/, clickhouse-config-init.sh, ch-query.sh | [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md) |
+| docker/scripts/minio-init.sh | [MINIO_CONFIG](MINIO_CONFIG.md) |
+| docker/scripts/smoke-*.sh, .github/workflows/smoke.yml | [SMOKE_TEST](SMOKE_TEST.md) |
+| README.md | [README](../README.md) |
