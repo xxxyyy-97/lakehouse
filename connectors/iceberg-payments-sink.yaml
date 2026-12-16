@@ -1,0 +1,53 @@
+apiVersion: "kafka.jikkou.io/v1"
+kind: "KafkaConnector"
+metadata:
+  name: "iceberg-payments-sink"
+  labels:
+    kafka.jikkou.io/connect-cluster: "local"
+spec:
+  connectorClass: "org.apache.iceberg.connect.IcebergSinkConnector"
+  tasksMax: 4
+  state: "RUNNING"
+  config:
+    topics: "app.public.payments"
+
+    # --- те же SMT: единые имена колонок ---
+    transforms: "unwrap,meta,ts,rename"
+    transforms.unwrap.type: "io.debezium.transforms.ExtractNewRecordState"
+    transforms.unwrap.delete.tombstone.handling.mode: "rewrite"
+    transforms.unwrap.add.fields: "op,source.lsn,source.ts_ms,source.txId"
+    transforms.meta.type: "org.apache.kafka.connect.transforms.InsertField$Value"
+    transforms.meta.offset.field: "kafka_offset"
+    transforms.meta.partition.field: "kafka_partition"
+    transforms.ts.type: "org.apache.kafka.connect.transforms.InsertField$Value"
+    transforms.ts.timestamp.field: "kafka_ts_ms"
+    transforms.rename.type: "org.apache.kafka.connect.transforms.ReplaceField$Value"
+    transforms.rename.renames: "__op:op_raw,__source_lsn:src_lsn,__source_ts_ms:commit_ts_ms,__source_txId:src_xid,__deleted:is_deleted"
+
+    value.converter: "org.apache.kafka.connect.json.JsonConverter"
+    value.converter.schemas.enable: "true"
+
+    # --- каталог и хранилище: те же, что у orders ---
+    iceberg.catalog.type: "jdbc"
+    iceberg.catalog.uri: "jdbc:postgresql://iceberg-db:5432/${env:TRINO_POSTGRES_DB}"
+    iceberg.catalog.jdbc.user: "${env:TRINO_POSTGRES_USER}"
+    iceberg.catalog.jdbc.password: "${env:TRINO_POSTGRES_PASSWORD}"
+    iceberg.catalog.io-impl: "org.apache.iceberg.aws.s3.S3FileIO"
+    iceberg.catalog.warehouse: "s3://warehouse/iceberg"
+    iceberg.catalog.client.region: "us-east-1"
+    iceberg.catalog.s3.endpoint: "http://minio:9000"
+    iceberg.catalog.s3.path-style-access: "true"
+    iceberg.catalog.s3.access-key-id: "${env:MINIO_ROOT_USER}"
+    iceberg.catalog.s3.secret-access-key: "${env:MINIO_ROOT_PASSWORD}"
+
+    iceberg.tables: "demo.payments_cdc"
+    iceberg.tables.auto-create-enabled: "true"
+    iceberg.table.demo.payments_cdc.partition-by: "days(kafka_ts_ms)"
+
+    # --- контрольный координатор: свой group-id! ---
+    iceberg.control.topic: "iceberg-control"
+    iceberg.control.group-id: "iceberg-payments-sink-group"
+    iceberg.kafka.bootstrap.servers: "kafka:9092"
+
+    iceberg.control.commit.interval-ms: "10000"
+    iceberg.control.commit.timeout-ms: "30000"
