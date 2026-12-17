@@ -108,12 +108,18 @@ for i in $(seq 1 60); do
 done
 
 echo "== 8. Сверка: актуальные версии в CH = строкам в PG =="
-PG_COUNT=$(pg -tAc 'SELECT count(*) FROM public.orders;')
-CH_COUNT=$(chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
+PG_COUNT=$(SQL_VERBOSE=1 pg -tAc 'SELECT count(*) FROM public.orders;')
+CH_COUNT=$(SQL_VERBOSE=1 chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
 if [ "$PG_COUNT" = "$CH_COUNT" ]; then
   ok "актуальных версий в CH: ${CH_COUNT} = PG: ${PG_COUNT}"
 else
   fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
 fi
 
+echo "== 9. Тест iceberg движка =="
+SQL_VERBOSE=1 chq "CREATE TABLE IF NOT EXISTS lake.orders_parquet ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/orders_cdc/')"
+
+SQL_VERBOSE=1 chq "select op_raw, is_deleted , max(id),  max(kafka_partition),max(kafka_offset), count()
+from lake.orders_parquet
+group by op_raw, is_deleted FORMAT PrettyCompact"
 echo "E2E ORDERS PASSED"

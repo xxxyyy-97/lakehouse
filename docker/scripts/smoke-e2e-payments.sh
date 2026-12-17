@@ -206,4 +206,11 @@ else
   fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
 fi
 
+echo "== 13. Тест iceberg движка =="
+SQL_VERBOSE=1 chq "CREATE TABLE IF NOT EXISTS lake.payments_parquet ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/payments_cdc/')"
+
+SQL_VERBOSE=1 chq "select op_raw, is_deleted , max(id),  max(kafka_partition),max(kafka_offset), count()
+from lake.payments_parquet
+group by op_raw, is_deleted FORMAT PrettyCompact"
+
 echo "E2E PAYMENTS PASSED"
