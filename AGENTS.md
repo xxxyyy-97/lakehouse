@@ -5,7 +5,8 @@
 ## Что это
 
 Docker-стенд: MinIO (S3) + Iceberg/Parquet через Trino, ClickHouse, Hue.
-CDC pipeline: PostgreSQL → Debezium → Kafka Connect → S3 (insert-only NDJSON журнал).
+CDC pipeline: PostgreSQL → Debezium → Kafka Connect → два параллельных пути:
+S3 sink (insert-only NDJSON журнал) и Iceberg sink (append-only журнал в Iceberg/Parquet).
 Не production. Все сервисы в одной docker-сети.
 
 ## Документация
@@ -24,7 +25,7 @@ uv run docs-gen --config docs/docs.yml
 - `docker/etc/**/*.tpl` - шаблоны конфигов, рендерятся init-сервисами через render.sh (см. [docs/BUILD.md](docs/BUILD.md))
 - `docker/init/<service>/` — SQL и sh-раннеры, исполняются entrypoint'ом образа или CLI
 - `docker/scripts/` — shell-скрипты отдельных init-сервисов (envsubst, wait-loop, mc, hue CLI)
-- `docker/build/Dockerfile.connect` — сборка образа Connect с S3 плагином
+- `docker/build/Dockerfile.connect` — сборка образа Connect с S3 и Iceberg плагинами
 - `docker/build/Dockerfile.render` — сборка образа-шаблонизатора (render)
 - `docker/jikkou/` — конфигурация jikkou (contexts.json + application.conf)
 - `docs/*.md` - автоматически сгенерированная документация с помощью [docs-gen](https://github.com/xxxyyy-97/docs-gen) на основе манифеста `docs/docs.yml`
@@ -56,6 +57,14 @@ uv run docs-gen --config docs/docs.yml
 - Креды MinIO берутся из config.d/s3-minio.xml (endpoint prefix match). В SQL креды не передавай.
 - `CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"` обязателен — иначе init выполнится только на пустом томе.
 
+- Iceberg engine: таблицы lake.*_parquet создаются без DDL-колонок и без кредов в SQL —
+  схема читается из метаданных Iceberg, доступ из config.d (named collection).
+- Iceberg engine: снапшот перечитывается на каждом запросе (REFRESH не нужен для данных);
+  SYSTEM REFRESH TABLE нужен только после эволюции схемы таблицы.
+- Для CDC-таблиц Iceberg sink'ов НЕ используй S3 engine с glob data/*.parquet:
+  читает файлы мимо метаданных — нет снапшотов и delete-файлов, сломается на компакции.
+  Только Iceberg engine по пути метаданных.
+
 ### SCD2
 - Таблица версий: `ReplacingMergeTree(kafka_offset)` с `ORDER BY (id, valid_from)`.
 Не добавляй kafka_offset в ORDER BY таблицы — одинаковый commit_ts означает одну транзакцию, промежуточные состояния ненаблюдаемы и должны схлопываться.
@@ -71,6 +80,19 @@ uv run docs-gen --config docs/docs.yml
 - S3 sink: `json.decimal.format: NUMERIC` обязателен для numeric полей. Без него amount придёт как base64.
 - S3 sink: ParquetFormat НЕ работает с JsonConverter. Только AvroConverter/ProtobufConverter/JsonSchemaConverter. Для NDJSON используй JsonFormat.
 - flush.size и rotate.schedule.interval.ms тюнятся под нагрузку. Стенд: 10/5000. Продакшен: 1000/60000.
+- Iceberg sink: `iceberg.table.demo.<таблица>.partition-by` применяется ТОЛЬКО при
+  авто-создании таблицы и должен называть таблицу именно этого коннектора. Правило
+  для orders_cdc в манифесте payments не срабатывает молча (таблица создаётся плоской),
+  невалидное правило — тоже тихий откат в unpartitioned. Перепартицировать существующую
+  таблицу: pause → DROP TABLE → reset-offsets группы → resume.
+- Iceberg sink: `iceberg.control.group-id` свой у каждого коннектора, топик
+  iceberg-control общий. Смешивать group-id нельзя.
+- Iceberg sink: `pause`/`resume` НЕ перезагружают конфиг коннектора. Конфиг применяется
+  только jikkou apply — сначала apply, потом пауза/drop/reset/resume.
+- Iceberg sink: «Commit timeout reached» и «committed to 0 table(s)» в логах connect —
+  норма (координатор закрыл цикл без подтверждений writer'а), не ошибка. Записи
+  уезжают следующим циклом.
+- Iceberg sink: tasksMax = числу партиций топика (orders 1, payments 4).
 
 ### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh)
 - Порядок: checks → apply → e2e. checks проверяет ТОЛЬКО доступность
@@ -78,6 +100,8 @@ uv run docs-gen --config docs/docs.yml
   в checks ожидание снапшота/данных.
 - Предусловие снапшота (min(kafka_offset)=0) проверяется в e2e-orders,
   после apply.
+- Iceberg-путь автоматического сценария пока не имеет: проверка ручная по регламенту
+  из [docs/SMOKE_TEST.md] (латентность ≤60 c, «Commit timeout reached» — норма).
 
 ### Обёртки pg/chq и печать SQL (scripts/smoke-utils.sh)
 - SQL печатается в stderr (echo >&2): stdout перехватывается $(pg ...) —
@@ -96,3 +120,6 @@ uv run docs-gen --config docs/docs.yml
 - Секреты только в `.env` (не в git). Шаблон: `.env.example`.
 - Имена контейнеров могут отличаться от имён сервисов. Используй `docker compose exec <service>` вместо `docker exec -it <container_name>`.
 - При сбросе (`down -v`) все тома удаляются. После пересоздания нужно заново применить манифесты jikkou.
+- Порядок событий одного ключа восстанавливается по (kafka_partition, kafka_offset):
+  Kafka кладёт их в одну партицию по ключу PK. Kafka-партиции ≠ Iceberg-партиции:
+  первые — транспорт и порядок, вторые — разрез хранения (days(kafka_ts_ms)).

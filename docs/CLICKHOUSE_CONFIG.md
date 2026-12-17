@@ -2,10 +2,11 @@ path: ~/projects/lakehouse/docs/CLICKHOUSE_CONFIG.md
 description:
 ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
 общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
-и SCD2-витрины для orders и payments. Плюс рендер s3-конфига
-clickhouse-config-init'ом и обёртка ch-query для docker exec.
-Все объекты создаются init-скриптами при старте ClickHouse,
-ручное вмешательство не требуется.
+и SCD2-витрины для orders и payments. Плюс таблицы Iceberg engine,
+читающие CDC-таблицы Iceberg sink'ов напрямую (05-iceberg-tables.sql),
+рендер s3-конфига clickhouse-config-init'ом и обёртка ch-query
+для docker exec. Все объекты создаются init-скриптами при старте
+ClickHouse, ручное вмешательство не требуется.
 
 
 ----------
@@ -26,6 +27,11 @@ PG commit → Debezium → Kafka → S3 sink (≤2s) → *_hist (S3 engine)
 Конфигурация и скрипты делятся на три части: шаблон S3-конфига,
 который рендерится при старте (ниже), init-SQL и обёртка ch-query
 для ручных запросов.
+
+Параллельный путь (файл 05): Iceberg-таблицы CDC коннекторов
+(demo.orders_cdc, demo.payments_cdc) читаются напрямую
+Iceberg engine'ом — без S3 engine, MV и водяных знаков:
+актуальный снапшот перечитывается на каждом запросе.
 
 ## Конфигурация контейнеров
 
@@ -439,6 +445,52 @@ FROM lake.v_payments_scd2
 WHERE is_current = 1 AND is_deleted = 0
 ORDER BY kafka_partition;
 ```
+
+## Таблицы Iceberg engine над CDC-таблицами
+
+```bash
+cat docker/init/clickhouse/05-iceberg-tables.sql
+```
+```sql
+CREATE TABLE lake.orders_parquet
+ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/orders_cdc/');
+
+CREATE TABLE lake.payments_parquet
+ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/payments_cdc/');
+```
+
+### Описание orders_parquet и payments_parquet
+
+| Объект | Тип | Назначение | Место в ETL | Обновление |
+| --- | --- | --- | --- | --- |
+| lake.orders_parquet | Iceberg engine | CDC-журнал orders: Iceberg-таблица demo.orders_cdc, читается по пути метаданных в MinIO | путь Trino/CH, вне SCD2-цепочки | данные — без REFRESH: снапшот перечитывается на каждом запросе |
+| lake.payments_parquet | Iceberg engine | то же для demo.payments_cdc | то же | то же |
+
+Креды в DDL не указываются: сервер берёт их из конфига
+(S3-настройки в /etc/clickhouse-server/config.d, рендерит
+clickhouse-config-init). Схема тоже не объявляется — типы
+читаются из метаданных Iceberg-таблицы.
+
+Отличие от lake.orders_s3 (S3 engine с glob data/*.parquet):
+- glob-скан читает файлы мимо метаданных Iceberg: нет
+  снапшотов, нет delete-файлов, схема прилипает к списку
+  файлов. Для CDC-журнала коннектора это опасно: перезапись
+  или компакция сломают картину (дубликаты, «живые» удалённые
+  строки). orders_s3 безопасен лишь потому, что его таблица
+  Trino append-only и вне CDC;
+- Iceberg engine читает актуальный снапшот через metadata/:
+  новые события видны на каждом запросе без REFRESH,
+  латентность та же, что у Trino (insert 10–25 c, u/d до
+  ~55 c, см. [DEBEZIUM](DEBEZIUM.md)).
+
+SYSTEM REFRESH TABLE lake.orders_parquet нужен только после
+эволюции схемы таблицы — данные он не затрагивает.
+
+Типы на стенде: commit_ts_ms — Int64 (epoch ms), читаемое
+время — toDateTime64(commit_ts_ms / 1000, 3); kafka_ts_ms —
+сразу DateTime64; updated_at — varchar (колонка PG без
+триггера, реальное время изменения — commit_ts_ms,
+см. [DEBEZIUM](DEBEZIUM.md)).
 
 ## ch-query.sh — обёртка над clickhouse-client
 

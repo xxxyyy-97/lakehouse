@@ -3,7 +3,9 @@
 ![smoke](https://github.com/xxxyyy-97/lakehouse/actions/workflows/smoke.yml/badge.svg)
 
 Локальный Docker-стенд: MinIO (S3) + Iceberg/Parquet через Trino, ClickHouse, Hue.
-CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал) → SCD2-витрина в ClickHouse.
+CDC pipeline: PostgreSQL → Debezium → Kafka → два параллельных пути:
+- S3 (insert-only NDJSON-журнал) → SCD2-витрины в ClickHouse;
+- Iceberg sink → Iceberg-таблицы (Parquet в MinIO) → Trino / ClickHouse.
 
 Предназначен для разработки и экспериментов, не для production.
 
@@ -12,11 +14,11 @@ CDC pipeline: PostgreSQL → Debezium → Kafka → S3 (insert-only журнал
 | Слой      | Технологии |
 |-----------|------------|
 | Source    | PostgreSQL 17 (logical decoding, pgoutput) |
-| CDC       | Debezium 3.0 + Kafka Connect S3 sink (NDJSON) |
+| CDC       | Debezium 3.0 + Kafka Connect: S3 sink (NDJSON) и Iceberg sink (append-only журнал) |
 | Брокер    | Kafka 7.7.1 (KRaft) |
-| Хранилище | MinIO (S3), insert-only журнал в NDJSON |
+| Хранилище | MinIO (S3): NDJSON-журнал CDC и Iceberg/Parquet |
 | Lakehouse | Apache Iceberg (JDBC catalog) + Parquet, запросы через Trino |
-| Serving   | ClickHouse: S3 engine над журналом, SCD2 на refreshable MV |
+| Serving   | ClickHouse: S3 engine над журналом (SCD2 на refreshable MV), Iceberg engine над CDC-таблицами |
 | GitOps    | jikkou — декларативное применение коннекторов |
 | UI        | Hue, Kafka UI, DBeaver |
 
@@ -36,7 +38,9 @@ docker compose ps            # все healthy / exited (0)
 docker compose run --rm jikkou apply --files connectors/
 ```
 > После применения коннекторов CDC pipeline и SCD2 работают полностью автономно.
-> Изменения в PostgreSQL появляются в `lake.v_orders_scd2` через ~5 секунд.
+> Изменения в PostgreSQL появляются ClickHouse в `lake.v_orders_scd2` через ~5 секунд.
+> в Iceberg-журнале (`iceberg.demo.*_cdc` в Trino, `lake.*_parquet` в ClickHouse)
+> за ≤60 секунд (обычно 10–25).
 
 Проверка работоспособности — автоматизированный [смоук-тест](docs/SMOKE_TEST.md),
 локально после поднятия стенда:
@@ -59,6 +63,18 @@ bash scripts/smoke-e2e-payments.sh       # то же для payments + парт�
 ## Подключение
 ### Trino (DBeaver)
 Host: `localhost`, Port: `8080`, User: любое, Password: пусто, Schema: `iceberg.demo`.
+
+```bash
+docker compose exec trino trino --execute \
+"SELECT op_raw, id, amount, status, kafka_partition, kafka_offset 
+   FROM iceberg.demo.payments_cdc 
+  ORDER BY kafka_partition, kafka_offset;"
+  
+docker compose exec trino trino --execute \
+"SELECT op_raw, id, status 
+  FROM iceberg.demo.orders_cdc 
+ ORDER BY kafka_partition, kafka_offset;"
+```
 
 ### ClickHouse (DBeaver)
 Драйвер **ClickHouse** (не Legacy), Host: `localhost`, Port: `8123`, Database: `lake`, SSL: выключен. Креды из `.env`.
@@ -85,6 +101,17 @@ WHERE '2026-12-05 13:00:00' BETWEEN valid_from AND valid_to
 ```
 SCD2 обновляется автоматически (refresh MV каждые 2 секунды) после применения коннекторов.
 Подробности: [docs/CLICKHOUSE_CONFIG.md](docs/CLICKHOUSE_CONFIG.md)
+
+### Iceberg CDC-журнал
+Тот же поток событий пишет вторая пара sink'ов в Iceberg-таблицы — append-only:
+каждое событие (r/c/u/d) — отдельная строка, партиции по дню kafka_ts_ms.
+
+В ClickHouse (Iceberg engine, метаданные перечитываются на каждом запросе):
+```bash
+SELECT count() FROM lake.orders_parquet;
+SELECT op_raw, id, status, kafka_partition, kafka_offset
+FROM lake.payments_parquet ORDER BY kafka_partition, kafka_offset;
+```
 
 ## Сброс
 ```bash

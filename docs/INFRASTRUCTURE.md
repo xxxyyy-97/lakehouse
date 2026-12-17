@@ -9,16 +9,23 @@ compose-файл, переменные окружения. Детали конф
 
 ## Как ходят данные
 
-Два независимых потребителя одного источника PostgreSQL.
+Три независимых потребителя одного источника PostgreSQL.
 
 CDC-путь (транзакционные витрины):
 PG (logical replication) → Debezium source-коннекторы
-→ Kafka topics app.public.orders (1 партиция)
-  и app.public.payments (4 партиции)
-→ S3 sink → MinIO (NDJSON-журналы
-  cdc/orders_hist и cdc/payments_hist)
+→ Kafka topics app.public.orders (1 партиция) и app.public.payments (4 партиции)
+→ S3 sink → MinIO (NDJSON-журналы cdc/orders_hist и cdc/payments_hist)
 → ClickHouse (S3 engine + refreshable MV)
 → SCD2-витрины v_orders_scd2 и v_payments_scd2.
+
+Iceberg-путь (CDC в open table format):
+те же Kafka topics → Iceberg sink-коннекторы (iceberg-orders-sink, iceberg-payments-sink)
+→ Iceberg-таблицы demo.orders_cdc и demo.payments_cdc:
+метаданные — JDBC catalog в iceberg-db, данные — Parquet в MinIO (префикс iceberg/ бакета warehouse)
+→ чтение через Trino (catalog iceberg) и ClickHouse (Iceberg engine: lake.orders_parquet, lake.payments_parquet).
+Append-only журнал: каждое событие — новая строка (r — снапшот, c — insert, u — update, d — delete).
+См. [DEBEZIUM](DEBEZIUM.md), [ICEBERG_CONFIG](ICEBERG_CONFIG.md),
+[CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md).
 
 Озерный путь (аналитика):
 тот же PG (init-снапшот) → Iceberg-таблица в MinIO
@@ -104,7 +111,7 @@ HUE_SECRET_KEY=change-me-0123456789abcdef0123456789
 | --- | --- | --- |
 | POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB | source, iceberg-db | суперпользователь и имя БД каждого PostgreSQL-контейнера; для iceberg-db совпадает с TRINO_POSTGRES_* (см. [ICEBERG_CONFIG](ICEBERG_CONFIG.md)) |
 | SOURCE_DEBEZIUM_USER / SOURCE_DEBEZIUM_PASSWORD | source (init), connect | роль Debezium для logical replication ([SOURCE_CONFIG](SOURCE_CONFIG.md), [DEBEZIUM](DEBEZIUM.md)) |
-| TRINO_POSTGRES_USER / TRINO_POSTGRES_PASSWORD / TRINO_POSTGRES_DB | iceberg-db, trino | подключение iceberg-каталога; значения дублируются в env iceberg-db — см. NOTE в [ICEBERG_CONFIG](ICEBERG_CONFIG.md) |
+| TRINO_POSTGRES_USER / TRINO_POSTGRES_PASSWORD / TRINO_POSTGRES_DB | iceberg-db, trino, connect | подключение iceberg-каталога: Trino и Iceberg sink-коннекторы; значения дублируются в env iceberg-db — см. NOTE в [ICEBERG_CONFIG](ICEBERG_CONFIG.md) |
 | MINIO_ROOT_USER / MINIO_ROOT_PASSWORD | minio, minio-init, connect, trino, clickhouse | креды MinIO: бакет warehouse и доступ к S3 у всех потребителей ([MINIO_CONFIG](MINIO_CONFIG.md)) |
 | HUE_DB_USER / HUE_DB_PASSWORD / HUE_DB_NAME | iceberg-db, hue | роль и база метаданных Hue ([HUE_CONFIG](HUE_CONFIG.md)) |
 | HUE_SECRET_KEY | hue | ключ сессий в hue.ini ([HUE_CONFIG](HUE_CONFIG.md)) |

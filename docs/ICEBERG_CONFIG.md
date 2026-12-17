@@ -1,9 +1,8 @@
 path: ~/projects/lakehouse/docs/ICEBERG_CONFIG.md
 description:
 iceberg-db (PostgreSQL): хранилище метаданных — таблицы JDBC-каталога
-Iceberg для Trino и отдельная база с ролью для Hue.
-Сами конфигурации потребителей — [TRINO_CONFIG](TRINO_CONFIG.md)
-и [HUE_CONFIG](HUE_CONFIG.md).
+Iceberg для Trino и Iceberg sink-коннекторов, отдельная база с ролью для Hue.
+Конфигурации потребителей — [TRINO_CONFIG](TRINO_CONFIG.md), [DEBEZIUM](DEBEZIUM.md) (Iceberg sink'и) и [HUE_CONFIG](HUE_CONFIG.md).
 
 
 ----------
@@ -12,9 +11,12 @@ Iceberg для Trino и отдельная база с ролью для Hue.
 
 iceberg-db — обычный PostgreSQL без своих конфигов и шаблонов
 (docker/etc/iceberg нет): в стенде он не хранит данные, а служит
-метастором для двух потребителей:
+метастором для трёх потребителей:
 - Iceberg JDBC-каталог Trino: собственные служебные таблицы
   каталога плюс ссылки на файлы Parquet в MinIO;
+- Iceberg sink-коннекторы: пишут CDC-таблицы demo.orders_cdc
+  и demo.payments_cdc через тот же JDBC-каталог (конфиг —
+  в манифестах, см. [DEBEZIUM](DEBEZIUM.md));
 - Hue: отдельная база для Django-метаданных (миграции выполняет
   сам контейнер hue, см. [HUE_CONFIG](HUE_CONFIG.md)).
 
@@ -111,3 +113,7 @@ CREATE DATABASE :"hue_db" OWNER :"hue_user";
 > самого контейнера (суперюзер). Значения передаются в оба места
 > из .env — при расхождении каталог Trino не подключится, ошибка
 > видна в логах trino, а не iceberg-db.
+>
+> Переменные TRINO_POSTGRES_* пробрасываются и в контейнер
+> connect: JDBC-каталог Iceberg sink'ов подключается к
+> iceberg-db с теми же кредами (см. [DEBEZIUM](DEBEZIUM.md)).

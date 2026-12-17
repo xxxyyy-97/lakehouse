@@ -8,7 +8,9 @@ project:
     intro: |
       Этот набор документов предоставляет полный технический контекст системы
       Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
-      включая CDC pipeline (PostgreSQL → Debezium → Kafka → S3).
+      включая два CDC-пути: S3-журналы (PostgreSQL → Debezium → Kafka →
+      S3 → ClickHouse) и Iceberg-журналы (Kafka → Iceberg sink → MinIO →
+      Trino / ClickHouse).
 
       ### Порядок чтения для нового читателя:
       - [INFRASTRUCTURE](./INFRASTRUCTURE.md) — обзор стенда и состав сервисов;
@@ -33,16 +35,23 @@ project:
         - type: text
           title: Как ходят данные
           body: |
-            Два независимых потребителя одного источника PostgreSQL.
+            Три независимых потребителя одного источника PostgreSQL.
 
             CDC-путь (транзакционные витрины):
             PG (logical replication) → Debezium source-коннекторы
-            → Kafka topics app.public.orders (1 партиция)
-              и app.public.payments (4 партиции)
-            → S3 sink → MinIO (NDJSON-журналы
-              cdc/orders_hist и cdc/payments_hist)
+            → Kafka topics app.public.orders (1 партиция) и app.public.payments (4 партиции)
+            → S3 sink → MinIO (NDJSON-журналы cdc/orders_hist и cdc/payments_hist)
             → ClickHouse (S3 engine + refreshable MV)
             → SCD2-витрины v_orders_scd2 и v_payments_scd2.
+
+            Iceberg-путь (CDC в open table format):
+            те же Kafka topics → Iceberg sink-коннекторы (iceberg-orders-sink, iceberg-payments-sink)
+            → Iceberg-таблицы demo.orders_cdc и demo.payments_cdc:
+            метаданные — JDBC catalog в iceberg-db, данные — Parquet в MinIO (префикс iceberg/ бакета warehouse)
+            → чтение через Trino (catalog iceberg) и ClickHouse (Iceberg engine: lake.orders_parquet, lake.payments_parquet).
+            Append-only журнал: каждое событие — новая строка (r — снапшот, c — insert, u — update, d — delete).
+            См. [DEBEZIUM](DEBEZIUM.md), [ICEBERG_CONFIG](ICEBERG_CONFIG.md),
+            [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md).
 
             Озерный путь (аналитика):
             тот же PG (init-снапшот) → Iceberg-таблица в MinIO
@@ -87,7 +96,7 @@ project:
           rows:
             - ["POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB", "source, iceberg-db", "суперпользователь и имя БД каждого PostgreSQL-контейнера; для iceberg-db совпадает с TRINO_POSTGRES_* (см. [ICEBERG_CONFIG](ICEBERG_CONFIG.md))"]
             - ["SOURCE_DEBEZIUM_USER / SOURCE_DEBEZIUM_PASSWORD", "source (init), connect", "роль Debezium для logical replication ([SOURCE_CONFIG](SOURCE_CONFIG.md), [DEBEZIUM](DEBEZIUM.md))"]
-            - ["TRINO_POSTGRES_USER / TRINO_POSTGRES_PASSWORD / TRINO_POSTGRES_DB", "iceberg-db, trino", "подключение iceberg-каталога; значения дублируются в env iceberg-db — см. NOTE в [ICEBERG_CONFIG](ICEBERG_CONFIG.md)"]
+            - ["TRINO_POSTGRES_USER / TRINO_POSTGRES_PASSWORD / TRINO_POSTGRES_DB", "iceberg-db, trino, connect", "подключение iceberg-каталога: Trino и Iceberg sink-коннекторы; значения дублируются в env iceberg-db — см. NOTE в [ICEBERG_CONFIG](ICEBERG_CONFIG.md)"]
             - ["MINIO_ROOT_USER / MINIO_ROOT_PASSWORD", "minio, minio-init, connect, trino, clickhouse", "креды MinIO: бакет warehouse и доступ к S3 у всех потребителей ([MINIO_CONFIG](MINIO_CONFIG.md))"]
             - ["HUE_DB_USER / HUE_DB_PASSWORD / HUE_DB_NAME", "iceberg-db, hue", "роль и база метаданных Hue ([HUE_CONFIG](HUE_CONFIG.md))"]
             - ["HUE_SECRET_KEY", "hue", "ключ сессий в hue.ini ([HUE_CONFIG](HUE_CONFIG.md))"]
@@ -109,19 +118,26 @@ project:
       render: 20
       file: DEBEZIUM.md
       description: |
-        Манифесты Kafka Connect (connectors/): Debezium-источники из PostgreSQL
-        (orders, payments) и S3 sink'и в MinIO, плюс манифест топика payments
-        для jikkou. Применение манифестов — [JIKKOU_CONFIG](JIKKOU_CONFIG.md),
-        сквозная проверка — [SMOKE_TEST](SMOKE_TEST.md).
+        Манифесты Kafka Connect (connectors/): Debezium-источники из PostgreSQL (orders, payments),
+        S3 sink'и в MinIO (путь ClickHouse) и Iceberg sink'и в Iceberg-таблицы
+        того же MinIO (путь Trino/ClickHouse), плюс манифест топика payments для jikkou.
+        Применение манифестов — [JIKKOU_CONFIG](JIKKOU_CONFIG.md), сквозная проверка — [SMOKE_TEST](SMOKE_TEST.md).
       content:
         - type: text
           title: Роль коннекторов в стенде
           body: |
-            Транзакционный путь CDC держится на четырёх коннекторах:
-            два Debezium-источника снимают изменения из PostgreSQL,
-            два S3 sink'а выгружают поток в MinIO как NDJSON-журналы,
-            которые читает ClickHouse (см. [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)).
-            Имена топиков образуются из topic.prefix + схема + таблица:
+            Транзакционный путь CDC держится на шести коннекторах:
+            - два Debezium-источника снимают изменения из PostgreSQL;
+            - два S3 sink'а выгружают поток в MinIO как NDJSON-журналы, которые читает ClickHouse (см. [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md));
+            - два Iceberg sink'а пишут тот же поток в Iceberg-таблицы
+            demo.orders_cdc и demo.payments_cdc — их читают Trino и ClickHouse 
+            (Iceberg engine, см. [ICEBERG_CONFIG](ICEBERG_CONFIG.md), [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)).
+
+            Источник у всех пар один — топики app.public.orders и
+            app.public.payments: каждая пара sink'ов — отдельная
+            consumer-группа, журнал топика вычитывается независимо,
+            лаг одного sink'а не тормозит другой. Имена топиков
+            образуются из topic.prefix + схема + таблица:
             app.public.orders и app.public.payments.
         - type: table
           title: Манифесты в connectors/
@@ -132,6 +148,8 @@ project:
             - ["pg-payments-source.yaml", "Debezium source", "logical replication таблицы public.payments"]
             - ["s3-orders-sink.yaml", "S3 sink", "топик app.public.orders → MinIO, NDJSON в cdc/orders_hist"]
             - ["s3-payments-sink.yaml", "S3 sink", "топик app.public.payments → MinIO, NDJSON в cdc/payments_hist"]
+            - ["iceberg-orders-sink.yaml", "Iceberg sink", "топик app.public.orders → Iceberg-таблица demo.orders_cdc (append-only журнал)"]
+            - ["iceberg-payments-sink.yaml", "Iceberg sink", "топик app.public.payments → Iceberg-таблица demo.payments_cdc; 4 таски, партиционирование days(kafka_ts_ms)"]
         - cmd: cat
           args: connectors/pg-orders-source.yaml
           title: Debezium-источник orders
@@ -228,7 +246,126 @@ project:
             Debezium разбивает записи по первичному ключу, поэтому все
             изменения одного ключа попадают в одну партицию и обрабатываются
             одним таском последовательно.
+        - cmd: cat
+          args: connectors/iceberg-orders-sink.yaml
+          title: Iceberg sink для orders
+        - cmd: cat
+          args: connectors/iceberg-payments-sink.yaml
+          title: Iceberg sink для payments
+        - type: text
+          title: Что важно в Iceberg sink'ах
+          body: |
+            Iceberg sink'и — второй потребитель тех же топиков:
+            собственные consumer-группы вычитывают журнал независимо
+            от S3 sink'ов, лаг одной группы не влияет на другую
+            (проверено на стенде: лаг connect-s3-payments-sink не
+            сдвинулся при активной записи Iceberg).
 
+            Запись — append-only журнал: каждое событие (r/c/u/d) —
+            новая строка; merge/upsert не включается. DELETE приезжает
+            с полным образом строки (REPLICA IDENTITY FULL, см.
+            [SOURCE_CONFIG](SOURCE_CONFIG.md)) и помечается is_deleted=true.
+
+            Каталог и хранилище — те же, что у каталога Trino
+            (см. [ICEBERG_CONFIG](ICEBERG_CONFIG.md), [TRINO_CONFIG](TRINO_CONFIG.md)):
+            JDBC-каталог в iceberg-db, данные — Parquet в MinIO,
+            warehouse s3://warehouse/iceberg. Таблицы создаёт сам
+            коннектор (iceberg.tables.auto-create-enabled: true),
+            схема повторяет схему записи (JsonConverter, schemas.enable: true).
+
+            Партиционирование задаётся правилом days(kafka_ts_ms) и
+            применяется только при создании таблицы: существующие
+            не перепартицируются. Ключ
+            iceberg.table.demo.<таблица>.partition-by должен называть
+            таблицу, которую создаёт именно этот коннектор: правило
+            для orders_cdc в манифесте payments не срабатывает молча —
+            таблица создаётся плоской (ловили на стенде). При невалидном
+            правиле авто-создание также откатывается в плоскую таблицу —
+            причина видна в логах connect.
+
+            Координатор коммитов (iceberg.control.*): топик
+            iceberg-control общий, group-id у каждого коннектора свой —
+            смешивать нельзя. commit.interval-ms: 10000,
+            commit.timeout-ms: 30000: раз в интервал координатор собирает
+            подтверждения writer-тасок по всем назначенным партициям;
+            не дождался в таймаут — цикл закрывается пустым («Commit
+            timeout reached» в логах connect — норма, не ошибка), записи
+            уезжают следующим циклом. На тихом потоке часть циклов
+            пустая (committed to 0 table(s)) — тоже норма.
+
+            Латентность (измерено на стенде): insert 10–25 c; u/d до
+            ~55 c в худшем случае — interval + timeout + флаш writer'а.
+            Ориентир для проверок: событие видно в Iceberg за ≤60 c.
+
+            Схема записи — та же, что у S3 sink'ов: один конвейер
+            transforms (unwrap/meta/ts/rename) даёт плоский JSON с
+            op_raw, src_lsn, commit_ts_ms, src_xid, is_deleted,
+            kafka_partition, kafka_offset, kafka_ts_ms (см. выше
+            «Что важно в sink-коннекторах»).
+
+            Семантика колонок времени:
+            - commit_ts_ms — время коммита в PostgreSQL (Debezium
+              source.ts_ms); вместе с src_lsn монотонно и задаёт порядок
+              изменений строки;
+            - kafka_ts_ms — время обработки записи sink-воркером:
+              не время PG и не время появления в Iceberg;
+            - updated_at — колонка таблицы PG без триггера: UPDATE её
+              не меняет (в журнале у u/d значение остаётся от INSERT);
+              реальное время изменения — только commit_ts_ms.
+
+            Два уровня партиций не путать: Kafka-партиции — транспорт,
+            задают порядок и число тасок (tasksMax = числу партиций
+            топика: 1 у orders, 4 у payments); Iceberg-партиции
+            days(kafka_ts_ms) — свойство хранения для отсечения данных
+            при чтении (partition pruning по датам). kafka_partition —
+            обычная колонка-метаданные: физической раскладки файлов она
+            не задаёт, а партицировать Iceberg по ней бессмысленно —
+            4 константы не растут с объёмом, и запросы по ним не режут.
+            Порядок событий одного ключа сохраняется: Kafka кладёт их
+            в одну партицию по ключу PK, поэтому пара
+            (kafka_partition, kafka_offset) восстанавливает историю
+            строки однозначно.
+        - type: text
+          title: Пересоздание таблиц с новым партиционированием
+          body: |
+            Правило partition-by применяется только при создании таблицы.
+            Чтобы перепартицировать существующую таблицу, её пересоздают,
+            а журнал проигрывают заново — append-only это переживает
+            без потерь (все события r/c/u/d приедут заново):
+
+            ```bash
+            # 1. конфиг коннектора — сначала: pause/resume конфиг не перезагружает
+            jikkou apply --files connectors/
+
+            # 2. пауза → drop таблиц → сброс offsets групп sink'ов на начало
+            curl -s -X PUT localhost:8083/connectors/iceberg-orders-sink/pause
+            curl -s -X PUT localhost:8083/connectors/iceberg-payments-sink/pause
+            docker compose exec trino trino --execute "DROP TABLE iceberg.demo.orders_cdc"
+            docker compose exec trino trino --execute "DROP TABLE iceberg.demo.payments_cdc"
+            docker compose exec kafka kafka-consumer-groups --bootstrap-server kafka:9092 \
+              --reset-offsets --group connect-iceberg-orders-sink --all-topics --to-earliest --execute
+            docker compose exec kafka kafka-consumer-groups --bootstrap-server kafka:9092 \
+              --reset-offsets --group connect-iceberg-payments-sink --all-topics --to-earliest --execute
+
+            # 3. resume — таблицы пересоздаются уже партицированными
+            curl -s -X PUT localhost:8083/connectors/iceberg-orders-sink/resume
+            curl -s -X PUT localhost:8083/connectors/iceberg-payments-sink/resume
+            ```
+
+            Проверка результата: SHOW CREATE TABLE iceberg.demo.payments_cdc
+            показывает partitioning; в MinIO файлы лежат в
+            data/kafka_ts_ms=<дата>/. s3-payments-sink не трогается:
+            у него своя consumer-группа и своя раскладка.
+        - type: alert
+          alert: NOTE
+          body: |
+            Партиционирование orders и payments держим симметричным:
+            в обоих манифестах должна стоять строка
+            iceberg.table.demo.<таблица>.partition-by: "days(kafka_ts_ms)".
+            В iceberg-orders-sink.yaml строка отсутствует — таблица
+            orders_cdc создастся плоской; либо добавь правило и
+            пересоздай таблицу (блок выше), либо зафиксируй асимметрию
+            как осознанную.
 
     - item: source_config
       render: 30
@@ -426,7 +563,7 @@ project:
           title: Что собирается
           headers: ["Образ", "Dockerfile", "Когда пересобирается", "Кто использует"]
           rows:
-            - ["lakehouse/connect:local", "build/Dockerfile.connect", "при смене S3_VERSION или после docker compose build --no-cache", "connect"]
+            - ["lakehouse/connect:local", "build/Dockerfile.connect", "при смене S3_VERSION, ICEBERG_VERSION или после docker compose build --no-cache", "connect"]
             - ["lakehouse/render:local", "build/Dockerfile.render", "редко: образ содержит только render.sh", "hue-config-init, trino-config-init, clickhouse-config-init"]
         - cmd: cat
           args: docker/build/Dockerfile.render
@@ -456,19 +593,32 @@ project:
           title: Kafka Connect с S3-плагином
         - type: text
           body: |
-            Двухэтапная сборка: fetch (alpine) скачивает и распаковывает плагин,
-            финальный образ — официальная debezium/connect + COPY плагина в
-            /kafka/connect/. Версия пинится через ARG S3_VERSION.
+            Двухэтапная сборка: fetch (alpine) скачивает и распаковывает
+            плагины, финальный образ — официальная debezium/connect +
+            COPY плагинов в /kafka/connect/. Версии пинятся через
+            ARG S3_VERSION и ARG ICEBERG_VERSION.
 
-            apk add --no-cache curl unzip здесь осознанно оставлен: слой кэшируется,
-            сеть дёргается только при смене версии, а curl устойчивее busybox wget
-            против капризов hub-downloads.confluent.io.
+            Плагинов два:
+            - kafka-connect-s3 (Confluent) — S3 sink'и;
+            - iceberg-kafka-connect (Apache Iceberg, runtime c Confluent
+              Hub) — Iceberg sink'и. В его lib дополнительно кладутся
+              две зависимости, которых в runtime нет:
+              iceberg-aws-bundle — AWS SDK для S3FileIO (доступ к MinIO),
+              postgresql JDBC-драйвер — для JDBC-каталога в iceberg-db.
+              Оба скачиваются с Maven Central в ту же lib, чтобы COPY
+              положил всё одной папкой в /kafka/connect/iceberg/.
+
+            apk add --no-cache curl unzip здесь осознанно оставлен: слой
+            кэшируется, сеть дёргается только при смене версии, а curl
+            устойчивее busybox wget против капризов
+            hub-downloads.confluent.io и repo1.maven.org.
         - type: alert
           alert: WARNING
           body: |
-            Плагин скачивается при сборке. Если hub-downloads.confluent.io
-            обрывает SSL-соединение внутри Docker build — скачайте zip на хост
-            и замените curl-этап на COPY в Dockerfile.
+            Плагины скачиваются при сборке. Если hub-downloads.confluent.io
+            или repo1.maven.org обрывают соединение внутри Docker build —
+            скачайте артефакты на хост и замените curl-этап на COPY
+            в Dockerfile.
 
     - item: clickhouse_config
       render: 60
@@ -476,10 +626,11 @@ project:
       description: |
         ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
         общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
-        и SCD2-витрины для orders и payments. Плюс рендер s3-конфига
-        clickhouse-config-init'ом и обёртка ch-query для docker exec.
-        Все объекты создаются init-скриптами при старте ClickHouse,
-        ручное вмешательство не требуется.
+        и SCD2-витрины для orders и payments. Плюс таблицы Iceberg engine,
+        читающие CDC-таблицы Iceberg sink'ов напрямую (05-iceberg-tables.sql),
+        рендер s3-конфига clickhouse-config-init'ом и обёртка ch-query
+        для docker exec. Все объекты создаются init-скриптами при старте
+        ClickHouse, ручное вмешательство не требуется.
       content:
         - type: text
           body: |
@@ -499,6 +650,11 @@ project:
             Конфигурация и скрипты делятся на три части: шаблон S3-конфига,
             который рендерится при старте (ниже), init-SQL и обёртка ch-query
             для ручных запросов.
+
+            Параллельный путь (файл 05): Iceberg-таблицы CDC коннекторов
+            (demo.orders_cdc, demo.payments_cdc) читаются напрямую
+            Iceberg engine'ом — без S3 engine, MV и водяных знаков:
+            актуальный снапшот перечитывается на каждом запросе.
         - type: text
           title: Конфигурация контейнеров
           body: |
@@ -640,6 +796,43 @@ project:
             ORDER BY kafka_partition;
             ```
         - cmd: cat
+          args: docker/init/clickhouse/05-iceberg-tables.sql
+          title: Таблицы Iceberg engine над CDC-таблицами
+        - type: table
+          title: Описание orders_parquet и payments_parquet
+          title_level: 3
+          headers: ["Объект", "Тип", "Назначение", "Место в ETL", "Обновление"]
+          rows:
+            - ["lake.orders_parquet", "Iceberg engine", "CDC-журнал orders: Iceberg-таблица demo.orders_cdc, читается по пути метаданных в MinIO", "путь Trino/CH, вне SCD2-цепочки", "данные — без REFRESH: снапшот перечитывается на каждом запросе"]
+            - ["lake.payments_parquet", "Iceberg engine", "то же для demo.payments_cdc", "то же", "то же"]
+        - type: text
+          body: |
+            Креды в DDL не указываются: сервер берёт их из конфига
+            (S3-настройки в /etc/clickhouse-server/config.d, рендерит
+            clickhouse-config-init). Схема тоже не объявляется — типы
+            читаются из метаданных Iceberg-таблицы.
+
+            Отличие от lake.orders_s3 (S3 engine с glob data/*.parquet):
+            - glob-скан читает файлы мимо метаданных Iceberg: нет
+              снапшотов, нет delete-файлов, схема прилипает к списку
+              файлов. Для CDC-журнала коннектора это опасно: перезапись
+              или компакция сломают картину (дубликаты, «живые» удалённые
+              строки). orders_s3 безопасен лишь потому, что его таблица
+              Trino append-only и вне CDC;
+            - Iceberg engine читает актуальный снапшот через metadata/:
+              новые события видны на каждом запросе без REFRESH,
+              латентность та же, что у Trino (insert 10–25 c, u/d до
+              ~55 c, см. [DEBEZIUM](DEBEZIUM.md)).
+
+            SYSTEM REFRESH TABLE lake.orders_parquet нужен только после
+            эволюции схемы таблицы — данные он не затрагивает.
+
+            Типы на стенде: commit_ts_ms — Int64 (epoch ms), читаемое
+            время — toDateTime64(commit_ts_ms / 1000, 3); kafka_ts_ms —
+            сразу DateTime64; updated_at — varchar (колонка PG без
+            триггера, реальное время изменения — commit_ts_ms,
+            см. [DEBEZIUM](DEBEZIUM.md)).
+        - cmd: cat
           args: docker/scripts/ch-query.sh
           title: ch-query.sh — обёртка над clickhouse-client
         - type: text
@@ -688,7 +881,6 @@ project:
           body: |
             Сквозная проверка этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).
 
-
     - item: minio_config
       render: 70
       file: MINIO_CONFIG.md
@@ -733,25 +925,32 @@ project:
         - type: text
           title: Как используется бакет
           body: |
-            Один бакет warehouse обслуживает два независимых потока:
+            Один бакет warehouse обслуживает три независимых потока:
 
             - озерный путь: Iceberg-данные Trino (demo/orders-*/data/*.parquet,
               см. [TRINO_CONFIG](TRINO_CONFIG.md), [ICEBERG_CONFIG](ICEBERG_CONFIG.md))
               и чтение тех же Parquet-файлов ClickHouse'ом
               (lake.orders_s3, [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md));
-            - CDC-журналы: NDJSON-объекты sink-коннекторов в
+            - CDC-журналы: NDJSON-объекты S3 sink-коннекторов в
               cdc/orders_hist/... и cdc/payments_hist/..., которые читают
-              S3-таблицы ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)).
+              S3-таблицы ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md));
+            - Iceberg CDC: Parquet-данные и метаданные таблиц
+              iceberg/demo/orders_cdc и iceberg/demo/payments_cdc —
+              пишет Iceberg sink-коннектор ([DEBEZIUM](DEBEZIUM.md)),
+              читают Trino (catalog iceberg) и ClickHouse
+              (Iceberg engine, lake.*_parquet).
 
-            Endpoint http://minio:9000/warehouse/ фигурирует в трёх местах:
-            s3-minio.xml.tpl (ClickHouse), catalog-шаблоны Trino
-            (s3.endpoint), манифесты sink'ов (store.url + s3.bucket.name) —
-            везде docker-сеть, не localhost.
+            Endpoint http://minio:9000/warehouse/ фигурирует в четырёх
+            местах: s3-minio.xml.tpl (ClickHouse), catalog-шаблоны Trino
+            (s3.endpoint), манифесты S3 sink'ов (store.url +
+            s3.bucket.name) и манифесты Iceberg sink'ов
+            (iceberg.catalog.s3.endpoint) — везде docker-сеть, не localhost.
 
             Креды MinIO раздаются разным потребителям по-разному:
-            sink-коннекторы и ClickHouse получают их через env/config
-            provider из .env; Trino — из переменных каталога, отрендеренных
-            trino-config-init ([BUILD](BUILD.md), [TRINO_CONFIG](TRINO_CONFIG.md)).
+            sink-коннекторы (обе пары) и ClickHouse получают их через
+            env/config provider из .env; Trino — из переменных каталога,
+            отрендеренных trino-config-init ([BUILD](BUILD.md),
+            [TRINO_CONFIG](TRINO_CONFIG.md)).
 
     - item: trino_config
       render: 75
@@ -978,18 +1177,20 @@ project:
       file: ICEBERG_CONFIG.md
       description: |
         iceberg-db (PostgreSQL): хранилище метаданных — таблицы JDBC-каталога
-        Iceberg для Trino и отдельная база с ролью для Hue.
-        Сами конфигурации потребителей — [TRINO_CONFIG](TRINO_CONFIG.md)
-        и [HUE_CONFIG](HUE_CONFIG.md).
+        Iceberg для Trino и Iceberg sink-коннекторов, отдельная база с ролью для Hue.
+        Конфигурации потребителей — [TRINO_CONFIG](TRINO_CONFIG.md), [DEBEZIUM](DEBEZIUM.md) (Iceberg sink'и) и [HUE_CONFIG](HUE_CONFIG.md).
       content:
         - type: text
           title: Роль базы
           body: |
             iceberg-db — обычный PostgreSQL без своих конфигов и шаблонов
             (docker/etc/iceberg нет): в стенде он не хранит данные, а служит
-            метастором для двух потребителей:
+            метастором для трёх потребителей:
             - Iceberg JDBC-каталог Trino: собственные служебные таблицы
               каталога плюс ссылки на файлы Parquet в MinIO;
+            - Iceberg sink-коннекторы: пишут CDC-таблицы demo.orders_cdc
+              и demo.payments_cdc через тот же JDBC-каталог (конфиг —
+              в манифестах, см. [DEBEZIUM](DEBEZIUM.md));
             - Hue: отдельная база для Django-метаданных (миграции выполняет
               сам контейнер hue, см. [HUE_CONFIG](HUE_CONFIG.md)).
 
@@ -1044,6 +1245,10 @@ project:
             самого контейнера (суперюзер). Значения передаются в оба места
             из .env — при расхождении каталог Trino не подключится, ошибка
             видна в логах trino, а не iceberg-db.
+
+            Переменные TRINO_POSTGRES_* пробрасываются и в контейнер
+            connect: JDBC-каталог Iceberg sink'ов подключается к
+            iceberg-db с теми же кредами (см. [DEBEZIUM](DEBEZIUM.md)).
 
     - item: smoke_test
       render: 90
@@ -1213,7 +1418,33 @@ project:
             (скрипты читают переменные из .env сами). e2e-скрипты можно
             гонять повторно на живом стенде без down -v — они нетто-нейтральны.
             Полный прогон с нуля: docker compose down -v --remove-orphans
-            && docker compose up -d, затем четыре скрипта.  
+            && docker compose up -d, затем четыре скрипта.
+        - type: text
+          title: Iceberg-путь (ручная проверка)
+          body: |
+            Автоматического smoke-сценария для Iceberg sink'ов пока нет.
+            Ручной регламент на живом стенде:
+
+            1. Статусы: iceberg-orders-sink — 1 таска, iceberg-payments-sink —
+               4 таски, все RUNNING (curl localhost:8083/connectors/<имя>/status);
+            2. Раскладка: kafka-consumer-groups --describe по группам
+               connect-iceberg-orders-sink и connect-iceberg-payments-sink —
+               по одному consumer-у на партицию, лаг чистый;
+            3. Латентность: INSERT/UPDATE/DELETE в PG — событие видно
+               в Trino (iceberg.demo.*_cdc) и ClickHouse (lake.*_parquet)
+               за ≤60 c; insert обычно 10–25 c, u/d до ~55 c в худшем
+               случае (interval + timeout, см. [DEBEZIUM](DEBEZIUM.md));
+               «Commit timeout reached» и «committed to 0 table(s)»
+               в логах connect — норма;
+            4. Партиционирование: SHOW CREATE TABLE
+               iceberg.demo.payments_cdc показывает partitioning по
+               kafka_ts_ms; SELECT * FROM iceberg.demo.payments_cdc$partitions
+               — дневные партиции; в MinIO — data/kafka_ts_ms=<дата>/;
+            5. Сверка движков: count() в Trino и ClickHouse совпадает
+               по обеим таблицам; порядок событий одного ключа —
+               по (kafka_partition, kafka_offset);
+            6. Независимость: лаг connect-s3-payments-sink не сдвинулся —
+               у каждой пары sink'ов своя consumer-группа.
 
     - item: project_tree
       render: 99

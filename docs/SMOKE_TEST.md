@@ -823,3 +823,29 @@ pick_id() {
 > гонять повторно на живом стенде без down -v — они нетто-нейтральны.
 > Полный прогон с нуля: docker compose down -v --remove-orphans
 > && docker compose up -d, затем четыре скрипта.
+
+## Iceberg-путь (ручная проверка)
+
+Автоматического smoke-сценария для Iceberg sink'ов пока нет.
+Ручной регламент на живом стенде:
+
+1. Статусы: iceberg-orders-sink — 1 таска, iceberg-payments-sink —
+   4 таски, все RUNNING (curl localhost:8083/connectors/<имя>/status);
+2. Раскладка: kafka-consumer-groups --describe по группам
+   connect-iceberg-orders-sink и connect-iceberg-payments-sink —
+   по одному consumer-у на партицию, лаг чистый;
+3. Латентность: INSERT/UPDATE/DELETE в PG — событие видно
+   в Trino (iceberg.demo.*_cdc) и ClickHouse (lake.*_parquet)
+   за ≤60 c; insert обычно 10–25 c, u/d до ~55 c в худшем
+   случае (interval + timeout, см. [DEBEZIUM](DEBEZIUM.md));
+   «Commit timeout reached» и «committed to 0 table(s)»
+   в логах connect — норма;
+4. Партиционирование: SHOW CREATE TABLE
+   iceberg.demo.payments_cdc показывает partitioning по
+   kafka_ts_ms; SELECT * FROM iceberg.demo.payments_cdc$partitions
+   — дневные партиции; в MinIO — data/kafka_ts_ms=<дата>/;
+5. Сверка движков: count() в Trino и ClickHouse совпадает
+   по обеим таблицам; порядок событий одного ключа —
+   по (kafka_partition, kafka_offset);
+6. Независимость: лаг connect-s3-payments-sink не сдвинулся —
+   у каждой пары sink'ов своя consumer-группа.

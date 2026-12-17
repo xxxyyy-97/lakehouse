@@ -28,6 +28,8 @@ tree -a -I '.git|.env|deprecated'
 ├── AGENTS.md
 ├── README.md
 ├── connectors
+│   ├── iceberg-orders-sink.yaml
+│   ├── iceberg-payments-sink.yaml
 │   ├── kafka-payments-topics.yaml
 │   ├── pg-orders-source.yaml
 │   ├── pg-payments-source.yaml
@@ -54,7 +56,8 @@ tree -a -I '.git|.env|deprecated'
 │   │   │   ├── 01-orders_s3.sql
 │   │   │   ├── 02-watermarks.sql
 │   │   │   ├── 03-orders_hist.sql
-│   │   │   └── 04-payments_hist.sql
+│   │   │   ├── 04-payments_hist.sql
+│   │   │   └── 05-iceberg-tables.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -102,7 +105,7 @@ tree -a -I '.git|.env|deprecated'
     ├── TRINO_CONFIG.md
     └── docs.yml
 
-19 directories, 62 files
+19 directories, 65 files
 ```
 
 ## Что где документировано

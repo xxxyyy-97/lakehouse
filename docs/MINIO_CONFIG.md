@@ -63,22 +63,29 @@ echo "MinIO bucket initialized."
 
 ## Как используется бакет
 
-Один бакет warehouse обслуживает два независимых потока:
+Один бакет warehouse обслуживает три независимых потока:
 
 - озерный путь: Iceberg-данные Trino (demo/orders-*/data/*.parquet,
   см. [TRINO_CONFIG](TRINO_CONFIG.md), [ICEBERG_CONFIG](ICEBERG_CONFIG.md))
   и чтение тех же Parquet-файлов ClickHouse'ом
   (lake.orders_s3, [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md));
-- CDC-журналы: NDJSON-объекты sink-коннекторов в
+- CDC-журналы: NDJSON-объекты S3 sink-коннекторов в
   cdc/orders_hist/... и cdc/payments_hist/..., которые читают
-  S3-таблицы ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)).
+  S3-таблицы ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md));
+- Iceberg CDC: Parquet-данные и метаданные таблиц
+  iceberg/demo/orders_cdc и iceberg/demo/payments_cdc —
+  пишет Iceberg sink-коннектор ([DEBEZIUM](DEBEZIUM.md)),
+  читают Trino (catalog iceberg) и ClickHouse
+  (Iceberg engine, lake.*_parquet).
 
-Endpoint http://minio:9000/warehouse/ фигурирует в трёх местах:
-s3-minio.xml.tpl (ClickHouse), catalog-шаблоны Trino
-(s3.endpoint), манифесты sink'ов (store.url + s3.bucket.name) —
-везде docker-сеть, не localhost.
+Endpoint http://minio:9000/warehouse/ фигурирует в четырёх
+местах: s3-minio.xml.tpl (ClickHouse), catalog-шаблоны Trino
+(s3.endpoint), манифесты S3 sink'ов (store.url +
+s3.bucket.name) и манифесты Iceberg sink'ов
+(iceberg.catalog.s3.endpoint) — везде docker-сеть, не localhost.
 
 Креды MinIO раздаются разным потребителям по-разному:
-sink-коннекторы и ClickHouse получают их через env/config
-provider из .env; Trino — из переменных каталога, отрендеренных
-trino-config-init ([BUILD](BUILD.md), [TRINO_CONFIG](TRINO_CONFIG.md)).
+sink-коннекторы (обе пары) и ClickHouse получают их через
+env/config provider из .env; Trino — из переменных каталога,
+отрендеренных trino-config-init ([BUILD](BUILD.md),
+[TRINO_CONFIG](TRINO_CONFIG.md)).

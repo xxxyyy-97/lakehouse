@@ -11,7 +11,7 @@ render.sh — замена envsubst без установки gettext.
 
 | Образ | Dockerfile | Когда пересобирается | Кто использует |
 | --- | --- | --- | --- |
-| lakehouse/connect:local | build/Dockerfile.connect | при смене S3_VERSION или после docker compose build --no-cache | connect |
+| lakehouse/connect:local | build/Dockerfile.connect | при смене S3_VERSION, ICEBERG_VERSION или после docker compose build --no-cache | connect |
 | lakehouse/render:local | build/Dockerfile.render | редко: образ содержит только render.sh | hue-config-init, trino-config-init, clickhouse-config-init |
 
 ## Базовый образ init-контейнеров
@@ -84,19 +84,44 @@ RUN curl -fSL -o /tmp/s3.zip \
  && unzip -q /tmp/s3.zip -d /tmp \
  && mv /tmp/confluentinc-kafka-connect-s3-* /tmp/s3-plugin
 
+ARG ICEBERG_VERSION=1.9.2
+RUN mkdir -p /tmp/iceberg \
+ && curl -fSL -o /tmp/iceberg-connect.zip \
+      "https://hub-downloads.confluent.io/api/plugins/iceberg/iceberg-kafka-connect/versions/${ICEBERG_VERSION}/iceberg-iceberg-kafka-connect-${ICEBERG_VERSION}.zip" \
+ && unzip -q /tmp/iceberg-connect.zip -d /tmp \
+ && mv /tmp/iceberg-iceberg-kafka-connect-* /tmp/iceberg-plugin \
+ && curl -fSL -o /tmp/iceberg-plugin/lib/iceberg-aws-bundle-${ICEBERG_VERSION}.jar \
+      "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/${ICEBERG_VERSION}/iceberg-aws-bundle-${ICEBERG_VERSION}.jar" \
+ && curl -fSL -o /tmp/iceberg-plugin/lib/postgresql-42.7.4.jar \
+      "https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar"
+
 FROM quay.io/debezium/connect:3.0.0.Final
 COPY --from=fetch /tmp/s3-plugin/lib/ /kafka/connect/kafka-connect-s3/
+COPY --from=fetch /tmp/iceberg-plugin/ /kafka/connect/iceberg/
 ```
 
-Двухэтапная сборка: fetch (alpine) скачивает и распаковывает плагин,
-финальный образ — официальная debezium/connect + COPY плагина в
-/kafka/connect/. Версия пинится через ARG S3_VERSION.
+Двухэтапная сборка: fetch (alpine) скачивает и распаковывает
+плагины, финальный образ — официальная debezium/connect +
+COPY плагинов в /kafka/connect/. Версии пинятся через
+ARG S3_VERSION и ARG ICEBERG_VERSION.
 
-apk add --no-cache curl unzip здесь осознанно оставлен: слой кэшируется,
-сеть дёргается только при смене версии, а curl устойчивее busybox wget
-против капризов hub-downloads.confluent.io.
+Плагинов два:
+- kafka-connect-s3 (Confluent) — S3 sink'и;
+- iceberg-kafka-connect (Apache Iceberg, runtime c Confluent
+  Hub) — Iceberg sink'и. В его lib дополнительно кладутся
+  две зависимости, которых в runtime нет:
+  iceberg-aws-bundle — AWS SDK для S3FileIO (доступ к MinIO),
+  postgresql JDBC-драйвер — для JDBC-каталога в iceberg-db.
+  Оба скачиваются с Maven Central в ту же lib, чтобы COPY
+  положил всё одной папкой в /kafka/connect/iceberg/.
+
+apk add --no-cache curl unzip здесь осознанно оставлен: слой
+кэшируется, сеть дёргается только при смене версии, а curl
+устойчивее busybox wget против капризов
+hub-downloads.confluent.io и repo1.maven.org.
 
 > [!WARNING]
-> Плагин скачивается при сборке. Если hub-downloads.confluent.io
-> обрывает SSL-соединение внутри Docker build — скачайте zip на хост
-> и замените curl-этап на COPY в Dockerfile.
+> Плагины скачиваются при сборке. Если hub-downloads.confluent.io
+> или repo1.maven.org обрывают соединение внутри Docker build —
+> скачайте артефакты на хост и замените curl-этап на COPY
+> в Dockerfile.
