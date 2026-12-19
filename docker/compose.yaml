@@ -6,6 +6,12 @@ x-render-image: &render-image
     context: .
     dockerfile: build/Dockerfile.render
 
+x-superset-image: &superset-image
+  image: lakehouse/superset:local
+  build:
+    context: .
+    dockerfile: build/Dockerfile.superset
+
 services:
   source:
     image: postgres:17
@@ -332,6 +338,38 @@ services:
       - ../connectors:/work/connectors:ro
     working_dir: /work
 
+  superset-init:
+    <<: *superset-image
+    container_name: superset-init
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/init.sh"]
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+      SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER}
+      SUPERSET_ADMIN_EMAIL: ${SUPERSET_ADMIN_EMAIL}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - ./scripts/render.sh:/scripts/render.sh:ro
+      - ./scripts/superset-init.sh:/scripts/init.sh:ro
+      - ./etc/superset:/templates:ro
+      - superset_home:/app/superset_home
+
+  superset:
+    <<: *superset-image
+    container_name: superset
+    restart: unless-stopped
+    ports:
+      - "8088:8088"
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+    volumes:
+      - superset_home:/app/superset_home
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+
 volumes:
   source-data:
   kafka-data:
@@ -342,3 +380,5 @@ volumes:
   hue-data:
   clickhouse-data:
   clickhouse-config-runtime:
+  superset_meta:
+  superset_home:

@@ -1,0 +1,13 @@
+version: 1.0.0
+uuid: 4b9a1d2e-77c3-4f6a-9e18-2c5d8b0a31f7
+database_name: CH
+sqlalchemy_uri: clickhousedb://${CLICKHOUSE_USER}:${CLICKHOUSE_PASSWORD}@clickhouse:8123/lake
+expose_in_sqllab: true
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+allow_csv_upload: false
+impersonate_user: false
+extra: {}
