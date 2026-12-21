@@ -1,5 +1,6 @@
-table_name: v_payments_scd2
+table_name: v_orders_scd2
 main_dttm_col: valid_from
+currency_code_column: null
 description: null
 default_endpoint: null
 offset: 0
@@ -14,10 +15,11 @@ fetch_values_predicate: null
 extra: null
 normalize_columns: false
 always_filter_main_dttm: false
-uuid: d234691d-b86c-4ed8-a064-b27671615578
+folders: null
+uuid: d5520be8-b76d-4c56-9d41-ebfef80bb4d4
 metrics:
-- metric_name: payments_lag
-  verbose_name: Payments lag, min
+- metric_name: orders_lag
+  verbose_name: Orders lag, min
   metric_type: null
   expression: (now() - max(kafka_ts))/60
   description: null
@@ -26,10 +28,10 @@ metrics:
   extra:
     warning_markdown: ''
   warning_text: null
-- metric_name: payments_cnt
-  verbose_name: Payments count
-  metric_type: count
-  expression: COUNT(*)
+- metric_name: orders_cnt
+  verbose_name: Orders count
+  metric_type: null
+  expression: count(*)
   description: null
   d3format: null
   currency: null
@@ -37,8 +39,8 @@ metrics:
     warning_markdown: ''
   warning_text: null
 columns:
-- column_name: payments_state
-  verbose_name: Payments state
+- column_name: orders_state
+  verbose_name: Orders state
   is_dttm: false
   is_active: true
   type: null
@@ -50,6 +52,7 @@ columns:
     \u0442\u043E\u0440\u0438\u044F')"
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: s3_ts
   verbose_name: null
@@ -62,6 +65,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: kafka_ts
   verbose_name: null
@@ -74,6 +78,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: valid_to
   verbose_name: null
@@ -86,6 +91,20 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
+  extra: {}
+- column_name: ingest_ts
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: DATETIME64(3, 'UTC')
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: valid_from
   verbose_name: null
@@ -98,18 +117,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
-  extra: {}
-- column_name: ingest_ts
-  verbose_name: null
-  is_dttm: true
-  is_active: true
-  type: DATETIME64(3, 'UTC')
-  advanced_data_type: null
-  groupby: true
-  filterable: true
-  expression: null
-  description: null
-  python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: amount
   verbose_name: null
@@ -122,6 +130,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: s3_file
   verbose_name: null
@@ -134,6 +143,20 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
+  extra: {}
+- column_name: customer_id
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: NULLABLE(INT64)
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: src_xid
   verbose_name: null
@@ -146,6 +169,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: src_lsn
   verbose_name: null
@@ -158,18 +182,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
-  extra: {}
-- column_name: user_id
-  verbose_name: null
-  is_dttm: false
-  is_active: true
-  type: NULLABLE(INT64)
-  advanced_data_type: null
-  groupby: true
-  filterable: true
-  expression: null
-  description: null
-  python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: updated_at
   verbose_name: null
@@ -182,6 +195,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: status
   verbose_name: null
@@ -194,18 +208,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
-  extra: {}
-- column_name: currency
-  verbose_name: null
-  is_dttm: false
-  is_active: true
-  type: NULLABLE(STRING)
-  advanced_data_type: null
-  groupby: true
-  filterable: true
-  expression: null
-  description: null
-  python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: kafka_partition
   verbose_name: null
@@ -218,6 +221,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: kafka_offset
   verbose_name: null
@@ -230,6 +234,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: id
   verbose_name: null
@@ -242,6 +247,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: is_current
   verbose_name: null
@@ -254,6 +260,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: is_deleted
   verbose_name: null
@@ -266,6 +273,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 version: 1.0.0
 database_uuid: 4b9a1d2e-77c3-4f6a-9e18-2c5d8b0a31f7

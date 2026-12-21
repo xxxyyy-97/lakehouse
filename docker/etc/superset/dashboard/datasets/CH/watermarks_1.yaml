@@ -1,12 +1,13 @@
 table_name: watermarks
 main_dttm_col: updated_at
+currency_code_column: null
 description: null
 default_endpoint: null
 offset: 0
 cache_timeout: null
 catalog: null
 schema: lake
-sql: SELECT * FROM lake.watermarks FINAL
+sql: SELECT * FROM lake.watermarks AS FINAL
 params: null
 template_params: null
 filter_select_enabled: true
@@ -14,6 +15,7 @@ fetch_values_predicate: null
 extra: null
 normalize_columns: false
 always_filter_main_dttm: false
+folders: null
 uuid: a93b0ba9-3a9e-4c32-8675-48cf7c3d7da8
 metrics:
 - metric_name: watermarks_lag
@@ -48,6 +50,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: object_name
   verbose_name: null
@@ -60,6 +63,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: kafka_partition
   verbose_name: null
@@ -72,6 +76,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 - column_name: kafka_offset
   verbose_name: null
@@ -84,6 +89,7 @@ columns:
   expression: null
   description: null
   python_date_format: null
+  datetime_format: null
   extra: {}
 version: 1.0.0
 database_uuid: 4b9a1d2e-77c3-4f6a-9e18-2c5d8b0a31f7

@@ -1,5 +1,5 @@
-FROM apache/superset:5.0.0
+FROM apache/superset:6.1.0
 
 USER root
-RUN uv pip install --python /app/.venv/bin/python --no-cache clickhouse-connect==0.8.17
+RUN uv pip install --python /app/.venv/bin/python --no-cache clickhouse-connect==1.14.0
 USER superset
