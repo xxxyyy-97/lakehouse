@@ -1,0 +1,89 @@
+table_name: watermarks
+main_dttm_col: updated_at
+description: null
+default_endpoint: null
+offset: 0
+cache_timeout: null
+catalog: null
+schema: lake
+sql: SELECT * FROM lake.watermarks FINAL
+params: null
+template_params: null
+filter_select_enabled: true
+fetch_values_predicate: null
+extra: null
+normalize_columns: false
+always_filter_main_dttm: false
+uuid: a93b0ba9-3a9e-4c32-8675-48cf7c3d7da8
+metrics:
+- metric_name: watermarks_lag
+  verbose_name: Watermarks lag, min
+  metric_type: null
+  expression: (now() - max(updated_at))/60
+  description: null
+  d3format: null
+  currency: null
+  extra:
+    warning_markdown: ''
+  warning_text: null
+- metric_name: watermarks_cnt
+  verbose_name: Watermarks count
+  metric_type: count
+  expression: COUNT(*)
+  description: null
+  d3format: null
+  currency: null
+  extra:
+    warning_markdown: ''
+  warning_text: null
+columns:
+- column_name: updated_at
+  verbose_name: null
+  is_dttm: true
+  is_active: true
+  type: DateTime64(3, 'UTC')
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: {}
+- column_name: object_name
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: LowCardinality(String)
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: {}
+- column_name: kafka_partition
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: Int32
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: {}
+- column_name: kafka_offset
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: Int64
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: null
+  description: null
+  python_date_format: null
+  extra: {}
+version: 1.0.0
+database_uuid: 4b9a1d2e-77c3-4f6a-9e18-2c5d8b0a31f7

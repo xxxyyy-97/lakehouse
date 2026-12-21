@@ -13,13 +13,16 @@ superset fab create-admin \
 
 echo "== Superset init: CH connection =="
 mkdir -p /tmp/superset-import/databases
-cp /templates/metadata.yaml /tmp/superset-import/metadata.yaml
-render /templates/clickhouse-connect.tpl /tmp/superset-import/databases/clickhouse-connect.yaml
-superset import_directory /tmp/superset-import
-###################
-# render /templates/clickhouse-connect.yaml /tmp/clickhouse-connect.yaml
-# superset import-dashboards -u "${SUPERSET_ADMIN_USER}" -p /tmp/clickhouse-connect.yaml
+render /templates/dashboard/databases/clickhouse-connect.tpl \
+  /tmp/superset-import/databases/clickhouse-connect.yaml
 
+echo "== Superset init: CDC dashboard =="
+cp /templates/dashboard/metadata.yaml /tmp/superset-import/metadata.yaml
+cp -r /templates/dashboard/charts     /tmp/superset-import/charts
+cp -r /templates/dashboard/dashboards /tmp/superset-import/dashboards
+cp -r /templates/dashboard/datasets   /tmp/superset-import/datasets
+
+superset import_directory /tmp/superset-import --overwrite
 superset init
 
 echo "OK: superset init complete"

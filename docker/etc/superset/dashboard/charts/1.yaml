@@ -1,0 +1,60 @@
+slice_name: "\u0417\u0430\u043A\u0430\u0437\u044B: \u0443\u0434\u0430\u043B\u0451\u043D\
+  \u043D\u044B\u0435"
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  datasource: 1__table
+  viz_type: big_number_total
+  slice_id: 2
+  metric: orders_cnt
+  adhoc_filters:
+  - clause: WHERE
+    comparator: No filter
+    datasourceWarning: false
+    expressionType: SIMPLE
+    filterOptionName: filter_nsk9uv1oybg_5l7etls2fgj
+    isExtra: false
+    isNew: false
+    operator: TEMPORAL_RANGE
+    sqlExpression: null
+    subject: valid_from
+  - clause: WHERE
+    comparator: 1
+    datasourceWarning: false
+    expressionType: SIMPLE
+    filterOptionName: filter_ox34l7k4oue_l59vbts8rif
+    isExtra: false
+    isNew: false
+    operator: ==
+    operatorId: EQUALS
+    sqlExpression: null
+    subject: is_deleted
+  - clause: WHERE
+    comparator: 1
+    datasourceWarning: false
+    expressionType: SIMPLE
+    filterOptionName: filter_cb83khrfhr6_o5bk8tylqw
+    isExtra: false
+    isNew: false
+    operator: ==
+    operatorId: EQUALS
+    sqlExpression: null
+    subject: is_current
+  header_font_size: 0.3
+  subheader_font_size: 0.15
+  y_axis_format: SMART_NUMBER
+  time_format: smart_date
+  conditional_formatting: []
+  extra_form_data: {}
+  dashboards:
+  - 1
+  annotation_layers: []
+query_context: '{"datasource":{"id":1,"type":"table"},"force":false,"queries":[{"filters":[{"col":"valid_from","op":"TEMPORAL_RANGE","val":"No
+  filter"},{"col":"is_deleted","op":"==","val":1},{"col":"is_current","op":"==","val":1}],"extras":{"having":"","where":""},"applied_time_extras":{},"columns":[],"metrics":["orders_cnt"],"annotation_layers":[],"series_limit":0,"order_desc":true,"url_params":{},"custom_params":{},"custom_form_data":{}}],"form_data":{"datasource":"1__table","viz_type":"big_number_total","slice_id":2,"metric":"orders_cnt","adhoc_filters":[{"clause":"WHERE","comparator":"No
+  filter","datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_nsk9uv1oybg_5l7etls2fgj","isExtra":false,"isNew":false,"operator":"TEMPORAL_RANGE","sqlExpression":null,"subject":"valid_from"},{"clause":"WHERE","comparator":1,"datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_ox34l7k4oue_l59vbts8rif","isExtra":false,"isNew":false,"operator":"==","operatorId":"EQUALS","sqlExpression":null,"subject":"is_deleted"},{"clause":"WHERE","comparator":1,"datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_cb83khrfhr6_o5bk8tylqw","isExtra":false,"isNew":false,"operator":"==","operatorId":"EQUALS","sqlExpression":null,"subject":"is_current"}],"header_font_size":0.3,"subheader_font_size":0.15,"y_axis_format":"SMART_NUMBER","time_format":"smart_date","conditional_formatting":[],"extra_form_data":{},"dashboards":[1],"force":false,"result_format":"json","result_type":"full"},"result_format":"json","result_type":"full"}'
+cache_timeout: null
+uuid: 03f902fe-7a8b-4067-9536-51b4aa281388
+version: 1.0.0
+dataset_uuid: d5520be8-b76d-4c56-9d41-ebfef80bb4d4
