@@ -1,13 +1,13 @@
-table_name: watermarks
-main_dttm_col: updated_at
+table_name: v_pipeline_metrics
+main_dttm_col: batch_ts
 currency_code_column: null
 description: null
 default_endpoint: null
 offset: 0
 cache_timeout: null
 catalog: null
-schema: lake
-sql: SELECT * FROM lake.watermarks AS FINAL
+schema: bi
+sql: ''
 params: null
 template_params: null
 filter_select_enabled: true
@@ -16,20 +16,10 @@ extra: null
 normalize_columns: false
 always_filter_main_dttm: false
 folders: null
-uuid: a93b0ba9-3a9e-4c32-8675-48cf7c3d7da8
+uuid: 569aba35-e7c2-4201-947c-573e8dec8f08
 metrics:
-- metric_name: watermarks_lag
-  verbose_name: Watermarks lag, min
-  metric_type: null
-  expression: (now() - max(updated_at))/60
-  description: null
-  d3format: null
-  currency: null
-  extra:
-    warning_markdown: ''
-  warning_text: null
-- metric_name: watermarks_cnt
-  verbose_name: Watermarks count
+- metric_name: count
+  verbose_name: COUNT(*)
   metric_type: count
   expression: COUNT(*)
   description: null
@@ -39,28 +29,29 @@ metrics:
     warning_markdown: ''
   warning_text: null
 columns:
-- column_name: updated_at
-  verbose_name: null
+- column_name: batch_ts
+  verbose_name: "\u041F\u043E\u0441\u043B\u0435\u0434\u043D\u0438\u0439 \u0431\u0430\
+    \u0442\u0447"
   is_dttm: true
   is_active: true
-  type: DateTime64(3, 'UTC')
+  type: DATETIME64(3, 'UTC')
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   datetime_format: null
   extra: {}
-- column_name: object_name
+- column_name: stream
   verbose_name: null
   is_dttm: false
   is_active: true
-  type: LowCardinality(String)
+  type: LOWCARDINALITY(STRING)
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
   description: null
   python_date_format: null
   datetime_format: null
@@ -69,11 +60,50 @@ columns:
   verbose_name: null
   is_dttm: false
   is_active: true
-  type: Int32
+  type: INT32
   advanced_data_type: null
   groupby: true
   filterable: true
-  expression: null
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: {}
+- column_name: lag_fresh
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: FLOAT64
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: {}
+- column_name: rows_cnt
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: UINT64
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
+  description: null
+  python_date_format: null
+  datetime_format: null
+  extra: {}
+- column_name: data_age
+  verbose_name: null
+  is_dttm: false
+  is_active: true
+  type: INT64
+  advanced_data_type: null
+  groupby: true
+  filterable: true
+  expression: ''
   description: null
   python_date_format: null
   datetime_format: null
@@ -82,7 +112,7 @@ columns:
   verbose_name: null
   is_dttm: false
   is_active: true
-  type: Int64
+  type: INT64
   advanced_data_type: null
   groupby: true
   filterable: true

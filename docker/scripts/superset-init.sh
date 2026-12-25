@@ -23,6 +23,7 @@ cp -r /templates/dashboard/dashboards /tmp/superset-import/dashboards
 cp -r /templates/dashboard/datasets   /tmp/superset-import/datasets
 
 superset import_directory /tmp/superset-import --overwrite
+# --username "${SUPERSET_ADMIN_USER}"
 superset init
 
 echo "OK: superset init complete"

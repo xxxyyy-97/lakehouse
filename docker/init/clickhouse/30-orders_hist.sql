@@ -60,8 +60,8 @@ ENGINE = ReplacingMergeTree(kafka_offset)
 ORDER BY (id, valid_from);
 
 --Вода
-CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_orders_versions_mv
-TO lake.watermarks AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS metric.watermarks_orders_versions_mv
+TO metric.watermarks AS
 SELECT
     'lake.orders_versions' AS object_name,
     kafka_partition,
@@ -104,7 +104,7 @@ FROM lake.v_orders_hist AS h
 LEFT JOIN
 (
     SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
-    FROM lake.watermarks FINAL
+    FROM metric.watermarks FINAL
     WHERE object_name = 'lake.orders_versions'
 ) AS w ON h.kafka_partition = w.kafka_partition
 WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)

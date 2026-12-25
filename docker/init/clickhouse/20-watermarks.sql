@@ -1,5 +1,5 @@
 -- Единая вода для всех инкрементальных объектов
-CREATE TABLE IF NOT EXISTS lake.watermarks
+CREATE TABLE IF NOT EXISTS metric.watermarks
 (
     object_name     LowCardinality(String),   -- целевой объект: 'orders_versions', ...
     kafka_partition Int32,

@@ -184,7 +184,7 @@ SQL_WM="SELECT countIf(w.kafka_offset >= t.max_offset)
         ) AS t
         INNER JOIN (
           SELECT kafka_partition, max(kafka_offset) AS kafka_offset
-          FROM lake.watermarks
+          FROM metric.watermarks
           WHERE object_name = 'lake.payments_versions'
           GROUP BY kafka_partition
         ) AS w ON w.kafka_partition = t.kafka_partition"

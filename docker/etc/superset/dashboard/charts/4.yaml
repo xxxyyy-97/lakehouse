@@ -1,59 +1,300 @@
-slice_name: "\u041F\u043B\u0430\u0442\u0435\u0436\u0438: \u0436\u0438\u0432\u044B\u0435"
+slice_name: "\u041C\u0435\u0442\u0440\u0438\u043A\u0438 \u043F\u0430\u0439\u043F\u043B\
+  \u0430\u0439\u043D\u0430"
 description: null
 certified_by: null
 certification_details: null
-viz_type: big_number_total
+viz_type: table
 params:
-  datasource: 2__table
-  viz_type: big_number_total
-  slice_id: 3
-  metric: payments_cnt
+  datasource: 4__table
+  viz_type: table
+  slice_id: 9
+  matrixify_enable: false
+  matrixify_mode_columns: disabled
+  matrixify_dimension_selection_mode_columns: members
+  matrixify_dimension_columns:
+    dimension: ''
+    values: []
+  matrixify_topn_value_columns: 10
+  matrixify_all_sort_by_columns: a_to_z
+  matrixify_topn_order_columns: true
+  matrixify_show_column_headers: true
+  matrixify_fit_columns_dynamically: true
+  matrixify_mode_rows: disabled
+  matrixify_dimension_selection_mode_rows: members
+  matrixify_dimension_rows:
+    dimension: ''
+    values: []
+  matrixify_topn_value_rows: 10
+  matrixify_all_sort_by_rows: a_to_z
+  matrixify_topn_order_rows: true
+  matrixify_show_row_labels: true
+  matrixify_row_height: 300
+  matrixify_charts_per_row: 3
+  matrixify_cell_title_template: ''
+  query_mode: aggregate
+  groupby:
+  - stream
+  - kafka_partition
+  - batch_ts
+  temporal_columns_lookup:
+    batch_ts: true
+  metrics:
+  - aggregate: SUM
+    column:
+      advanced_data_type: null
+      certification_details: null
+      certified_by: null
+      column_name: lag_fresh
+      description: null
+      expression: ''
+      filterable: true
+      groupby: true
+      id: 45
+      is_certified: false
+      is_dttm: false
+      python_date_format: null
+      type: Float64
+      type_generic: 0
+      uuid: f5fa4794-4bcd-4bbb-97d4-b113d3c14667
+      verbose_name: null
+      warning_markdown: null
+    datasourceWarning: false
+    expressionType: SIMPLE
+    hasCustomLabel: true
+    label: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    optionName: metric_ow44zh4md4_c0c78fn7vpd
+    sqlExpression: null
+  - aggregate: SUM
+    column:
+      advanced_data_type: null
+      certification_details: null
+      certified_by: null
+      column_name: rows_cnt
+      description: null
+      expression: ''
+      filterable: true
+      groupby: true
+      id: 47
+      is_certified: false
+      is_dttm: false
+      python_date_format: null
+      type: UInt64
+      type_generic: 0
+      uuid: e7ed9ede-8bc9-4065-be23-2144c2da6ced
+      verbose_name: null
+      warning_markdown: null
+    datasourceWarning: false
+    expressionType: SIMPLE
+    hasCustomLabel: true
+    label: "\u0421\u0442\u0440\u043E\u043A \u0432 \u0431\u0430\u0442\u0447\u0435"
+    optionName: metric_y8qmq0muo7n_efjtu535vm8
+    sqlExpression: null
+  - aggregate: SUM
+    column:
+      advanced_data_type: null
+      certification_details: null
+      certified_by: null
+      column_name: data_age
+      description: null
+      expression: ''
+      filterable: true
+      groupby: true
+      id: 48
+      is_certified: false
+      is_dttm: false
+      python_date_format: null
+      type: Int64
+      type_generic: 0
+      uuid: afa22f1f-4bef-474b-a7dd-bffd006d87dd
+      verbose_name: null
+      warning_markdown: null
+    datasourceWarning: false
+    expressionType: SIMPLE
+    hasCustomLabel: true
+    label: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\u043D\u044B\
+      \u0445, \u0441\u0435\u043A"
+    optionName: metric_jbo5o98y5ok_1ki1sc2zz82
+    sqlExpression: null
+  all_columns: []
+  percent_metrics: []
   adhoc_filters:
   - clause: WHERE
     comparator: No filter
-    datasourceWarning: false
     expressionType: SIMPLE
-    filterOptionName: filter_pfb2ge64cbl_lctb49t1t3b
-    isExtra: false
-    isNew: false
     operator: TEMPORAL_RANGE
-    sqlExpression: null
-    subject: valid_from
-  - clause: WHERE
-    comparator: 1
-    datasourceWarning: false
-    expressionType: SIMPLE
-    filterOptionName: filter_qd9lpy83p1r_oj1lbrw66zc
-    isExtra: false
-    isNew: false
-    operator: ==
-    operatorId: EQUALS
-    sqlExpression: null
-    subject: is_current
-  - clause: WHERE
-    comparator: 0
-    datasourceWarning: false
-    expressionType: SIMPLE
-    filterOptionName: filter_q7dqyjxduq8_i6zj1dxqcp
-    isExtra: false
-    isNew: false
-    operator: ==
-    operatorId: EQUALS
-    sqlExpression: null
-    subject: is_deleted
-  header_font_size: 0.3
-  subheader_font_size: 0.15
-  y_axis_format: SMART_NUMBER
-  time_format: smart_date
-  conditional_formatting: []
+    subject: batch_ts
+  order_by_cols: []
+  order_desc: true
+  server_pagination: false
+  server_page_length: 10
+  row_limit: 10000
+  percent_metric_calculation: row_limit
+  show_totals: false
+  table_timestamp_format: smart_date
+  page_length: 0
+  include_search: false
+  allow_rearrange_columns: false
+  allow_render_html: true
+  show_cell_bars: false
+  align_pn: false
+  color_pn: true
+  conditional_formatting:
+  - column: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\u043D\u044B\
+      \u0445, \u0441\u0435\u043A"
+    colorScheme: colorSuccess
+    columnFormatting: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\
+      \u043D\u044B\u0445, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    useGradient: true
+    operator: <
+    targetValue: 300
+  - column: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\u043D\u044B\
+      \u0445, \u0441\u0435\u043A"
+    colorScheme: colorWarning
+    columnFormatting: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\
+      \u043D\u044B\u0445, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    useGradient: true
+    targetValueLeft: '300'
+    operator: "\u2264 x <"
+    targetValueRight: '600'
+  - column: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\u043D\u044B\
+      \u0445, \u0441\u0435\u043A"
+    colorScheme: colorError
+    columnFormatting: "\u0412\u043E\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043D\
+      \u043D\u044B\u0445, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    operator: "\u2265"
+    useGradient: true
+    targetValue: 600
+  - column: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    colorScheme: colorSuccess
+    columnFormatting: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    operator: <
+    useGradient: true
+    targetValue: 2
+  - column: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    colorScheme: colorWarning
+    columnFormatting: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    useGradient: true
+    targetValueLeft: '2'
+    operator: "\u2264 x <"
+    targetValueRight: '5'
+  - column: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    colorScheme: colorSuccess
+    columnFormatting: "\u041B\u0430\u0433, \u0441\u0435\u043A"
+    objectFormatting: BACKGROUND_COLOR
+    operator: "\u2265"
+    useGradient: true
+    targetValue: 5
+  comparison_type: values
   extra_form_data: {}
   dashboards:
   - 1
   annotation_layers: []
-query_context: '{"datasource":{"id":2,"type":"table"},"force":false,"queries":[{"filters":[{"col":"valid_from","op":"TEMPORAL_RANGE","val":"No
-  filter"},{"col":"is_current","op":"==","val":1},{"col":"is_deleted","op":"==","val":0}],"extras":{"having":"","where":""},"applied_time_extras":{},"columns":[],"metrics":["payments_cnt"],"annotation_layers":[],"series_limit":0,"order_desc":true,"url_params":{},"custom_params":{},"custom_form_data":{}}],"form_data":{"datasource":"2__table","viz_type":"big_number_total","slice_id":3,"metric":"payments_cnt","adhoc_filters":[{"clause":"WHERE","comparator":"No
-  filter","datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_pfb2ge64cbl_lctb49t1t3b","isExtra":false,"isNew":false,"operator":"TEMPORAL_RANGE","sqlExpression":null,"subject":"valid_from"},{"clause":"WHERE","comparator":1,"datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_qd9lpy83p1r_oj1lbrw66zc","isExtra":false,"isNew":false,"operator":"==","operatorId":"EQUALS","sqlExpression":null,"subject":"is_current"},{"clause":"WHERE","comparator":0,"datasourceWarning":false,"expressionType":"SIMPLE","filterOptionName":"filter_q7dqyjxduq8_i6zj1dxqcp","isExtra":false,"isNew":false,"operator":"==","operatorId":"EQUALS","sqlExpression":null,"subject":"is_deleted"}],"header_font_size":0.3,"subheader_font_size":0.15,"y_axis_format":"SMART_NUMBER","time_format":"smart_date","conditional_formatting":[],"extra_form_data":{},"dashboards":[1],"force":false,"result_format":"json","result_type":"full"},"result_format":"json","result_type":"full"}'
+query_context: '{"datasource": {"id": 4, "type": "table"}, "force": false, "queries":
+  [{"filters": [{"col": "batch_ts", "op": "TEMPORAL_RANGE", "val": "No filter"}],
+  "extras": {"having": "", "where": ""}, "applied_time_extras": {}, "columns": ["stream",
+  "kafka_partition", "batch_ts"], "metrics": [{"aggregate": "SUM", "column": {"advanced_data_type":
+  null, "certification_details": null, "certified_by": null, "column_name": "lag_fresh",
+  "description": null, "expression": "", "filterable": true, "groupby": true, "id":
+  45, "is_certified": false, "is_dttm": false, "python_date_format": null, "type":
+  "Float64", "type_generic": 0, "uuid": "f5fa4794-4bcd-4bbb-97d4-b113d3c14667", "verbose_name":
+  null, "warning_markdown": null}, "datasourceWarning": false, "expressionType": "SIMPLE",
+  "hasCustomLabel": true, "label": "\u041b\u0430\u0433, \u0441\u0435\u043a", "optionName":
+  "metric_ow44zh4md4_c0c78fn7vpd", "sqlExpression": null}, {"aggregate": "SUM", "column":
+  {"advanced_data_type": null, "certification_details": null, "certified_by": null,
+  "column_name": "rows_cnt", "description": null, "expression": "", "filterable":
+  true, "groupby": true, "id": 47, "is_certified": false, "is_dttm": false, "python_date_format":
+  null, "type": "UInt64", "type_generic": 0, "uuid": "e7ed9ede-8bc9-4065-be23-2144c2da6ced",
+  "verbose_name": null, "warning_markdown": null}, "datasourceWarning": false, "expressionType":
+  "SIMPLE", "hasCustomLabel": true, "label": "\u0421\u0442\u0440\u043e\u043a \u0432
+  \u0431\u0430\u0442\u0447\u0435", "optionName": "metric_y8qmq0muo7n_efjtu535vm8",
+  "sqlExpression": null}, {"aggregate": "SUM", "column": {"advanced_data_type": null,
+  "certification_details": null, "certified_by": null, "column_name": "data_age",
+  "description": null, "expression": "", "filterable": true, "groupby": true, "id":
+  48, "is_certified": false, "is_dttm": false, "python_date_format": null, "type":
+  "Int64", "type_generic": 0, "uuid": "afa22f1f-4bef-474b-a7dd-bffd006d87dd", "verbose_name":
+  null, "warning_markdown": null}, "datasourceWarning": false, "expressionType": "SIMPLE",
+  "hasCustomLabel": true, "label": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043d\u043d\u044b\u0445,
+  \u0441\u0435\u043a", "optionName": "metric_jbo5o98y5ok_1ki1sc2zz82", "sqlExpression":
+  null}], "orderby": [[{"aggregate": "SUM", "column": {"advanced_data_type": null,
+  "certification_details": null, "certified_by": null, "column_name": "lag_fresh",
+  "description": null, "expression": "", "filterable": true, "groupby": true, "id":
+  45, "is_certified": false, "is_dttm": false, "python_date_format": null, "type":
+  "Float64", "type_generic": 0, "uuid": "f5fa4794-4bcd-4bbb-97d4-b113d3c14667", "verbose_name":
+  null, "warning_markdown": null}, "datasourceWarning": false, "expressionType": "SIMPLE",
+  "hasCustomLabel": true, "label": "\u041b\u0430\u0433, \u0441\u0435\u043a", "optionName":
+  "metric_ow44zh4md4_c0c78fn7vpd", "sqlExpression": null}, false]], "annotation_layers":
+  [], "row_limit": 10000, "series_limit": 0, "group_others_when_limit_reached": false,
+  "order_desc": true, "url_params": {}, "custom_params": {}, "custom_form_data": {},
+  "post_processing": [], "time_offsets": []}], "form_data": {"datasource": "4__table",
+  "viz_type": "table", "slice_id": 9, "matrixify_enable": false, "matrixify_mode_columns":
+  "disabled", "matrixify_dimension_selection_mode_columns": "members", "matrixify_dimension_columns":
+  {"dimension": "", "values": []}, "matrixify_topn_value_columns": 10, "matrixify_all_sort_by_columns":
+  "a_to_z", "matrixify_topn_order_columns": true, "matrixify_show_column_headers":
+  true, "matrixify_fit_columns_dynamically": true, "matrixify_mode_rows": "disabled",
+  "matrixify_dimension_selection_mode_rows": "members", "matrixify_dimension_rows":
+  {"dimension": "", "values": []}, "matrixify_topn_value_rows": 10, "matrixify_all_sort_by_rows":
+  "a_to_z", "matrixify_topn_order_rows": true, "matrixify_show_row_labels": true,
+  "matrixify_row_height": 300, "matrixify_charts_per_row": 3, "matrixify_cell_title_template":
+  "", "query_mode": "aggregate", "groupby": ["stream", "kafka_partition", "batch_ts"],
+  "temporal_columns_lookup": {"batch_ts": true}, "metrics": [{"aggregate": "SUM",
+  "column": {"advanced_data_type": null, "certification_details": null, "certified_by":
+  null, "column_name": "lag_fresh", "description": null, "expression": "", "filterable":
+  true, "groupby": true, "id": 45, "is_certified": false, "is_dttm": false, "python_date_format":
+  null, "type": "Float64", "type_generic": 0, "uuid": "f5fa4794-4bcd-4bbb-97d4-b113d3c14667",
+  "verbose_name": null, "warning_markdown": null}, "datasourceWarning": false, "expressionType":
+  "SIMPLE", "hasCustomLabel": true, "label": "\u041b\u0430\u0433, \u0441\u0435\u043a",
+  "optionName": "metric_ow44zh4md4_c0c78fn7vpd", "sqlExpression": null}, {"aggregate":
+  "SUM", "column": {"advanced_data_type": null, "certification_details": null, "certified_by":
+  null, "column_name": "rows_cnt", "description": null, "expression": "", "filterable":
+  true, "groupby": true, "id": 47, "is_certified": false, "is_dttm": false, "python_date_format":
+  null, "type": "UInt64", "type_generic": 0, "uuid": "e7ed9ede-8bc9-4065-be23-2144c2da6ced",
+  "verbose_name": null, "warning_markdown": null}, "datasourceWarning": false, "expressionType":
+  "SIMPLE", "hasCustomLabel": true, "label": "\u0421\u0442\u0440\u043e\u043a \u0432
+  \u0431\u0430\u0442\u0447\u0435", "optionName": "metric_y8qmq0muo7n_efjtu535vm8",
+  "sqlExpression": null}, {"aggregate": "SUM", "column": {"advanced_data_type": null,
+  "certification_details": null, "certified_by": null, "column_name": "data_age",
+  "description": null, "expression": "", "filterable": true, "groupby": true, "id":
+  48, "is_certified": false, "is_dttm": false, "python_date_format": null, "type":
+  "Int64", "type_generic": 0, "uuid": "afa22f1f-4bef-474b-a7dd-bffd006d87dd", "verbose_name":
+  null, "warning_markdown": null}, "datasourceWarning": false, "expressionType": "SIMPLE",
+  "hasCustomLabel": true, "label": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043d\u043d\u044b\u0445,
+  \u0441\u0435\u043a", "optionName": "metric_jbo5o98y5ok_1ki1sc2zz82", "sqlExpression":
+  null}], "all_columns": [], "percent_metrics": [], "adhoc_filters": [{"clause": "WHERE",
+  "comparator": "No filter", "expressionType": "SIMPLE", "operator": "TEMPORAL_RANGE",
+  "subject": "batch_ts"}], "order_by_cols": [], "order_desc": true, "server_pagination":
+  false, "server_page_length": 10, "row_limit": 10000, "percent_metric_calculation":
+  "row_limit", "show_totals": false, "table_timestamp_format": "smart_date", "page_length":
+  0, "include_search": false, "allow_rearrange_columns": false, "allow_render_html":
+  true, "show_cell_bars": false, "align_pn": false, "color_pn": true, "conditional_formatting":
+  [{"column": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043d\u043d\u044b\u0445,
+  \u0441\u0435\u043a", "colorScheme": "colorSuccess", "columnFormatting": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442
+  \u0434\u0430\u043d\u043d\u044b\u0445, \u0441\u0435\u043a", "objectFormatting": "BACKGROUND_COLOR",
+  "useGradient": true, "operator": "<", "targetValue": 300}, {"column": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442
+  \u0434\u0430\u043d\u043d\u044b\u0445, \u0441\u0435\u043a", "colorScheme": "colorWarning",
+  "columnFormatting": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043d\u043d\u044b\u0445,
+  \u0441\u0435\u043a", "objectFormatting": "BACKGROUND_COLOR", "useGradient": true,
+  "targetValueLeft": "300", "operator": "\u2264 x <", "targetValueRight": "600"},
+  {"column": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442 \u0434\u0430\u043d\u043d\u044b\u0445,
+  \u0441\u0435\u043a", "colorScheme": "colorError", "columnFormatting": "\u0412\u043e\u0437\u0440\u0430\u0441\u0442
+  \u0434\u0430\u043d\u043d\u044b\u0445, \u0441\u0435\u043a", "objectFormatting": "BACKGROUND_COLOR",
+  "operator": "\u2265", "useGradient": true, "targetValue": 600}, {"column": "\u041b\u0430\u0433,
+  \u0441\u0435\u043a", "colorScheme": "colorSuccess", "columnFormatting": "\u041b\u0430\u0433,
+  \u0441\u0435\u043a", "objectFormatting": "BACKGROUND_COLOR", "operator": "<", "useGradient":
+  true, "targetValue": 2}, {"column": "\u041b\u0430\u0433, \u0441\u0435\u043a", "colorScheme":
+  "colorWarning", "columnFormatting": "\u041b\u0430\u0433, \u0441\u0435\u043a", "objectFormatting":
+  "BACKGROUND_COLOR", "useGradient": true, "targetValueLeft": "2", "operator": "\u2264
+  x <", "targetValueRight": "5"}, {"column": "\u041b\u0430\u0433, \u0441\u0435\u043a",
+  "colorScheme": "colorSuccess", "columnFormatting": "\u041b\u0430\u0433, \u0441\u0435\u043a",
+  "objectFormatting": "BACKGROUND_COLOR", "operator": "\u2265", "useGradient": true,
+  "targetValue": 5}], "comparison_type": "values", "extra_form_data": {}, "dashboards":
+  [1], "force": false, "result_format": "json", "result_type": "full"}, "result_format":
+  "json", "result_type": "full"}'
 cache_timeout: null
-uuid: 67ba9ce0-ab54-4be5-9325-e46187919df5
+uuid: 324ea075-179b-4193-80ef-a018cff19aa4
 version: 1.0.0
-dataset_uuid: d234691d-b86c-4ed8-a064-b27671615578
+dataset_uuid: 569aba35-e7c2-4201-947c-573e8dec8f08
