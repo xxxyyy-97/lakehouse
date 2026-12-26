@@ -36,6 +36,9 @@ jobs:
       - name: Smoke e2e payments
         run: bash scripts/smoke-e2e-payments.sh
 
+      - name: Smoke superset
+        run: bash scripts/smoke-superset.sh
+
       - name: Dump logs on failure
         if: failure()
         run: docker compose logs --tail=100

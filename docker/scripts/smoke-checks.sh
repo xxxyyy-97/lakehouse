@@ -4,7 +4,7 @@ set -a; [ -f .env ] && . ./.env; set +a
 source scripts/smoke-utils.sh
 
 echo "== 1. Init-контейнеры завершились успешно =="
-for c in trino-config-init hue-config-init clickhouse-config-init minio-init; do
+for c in trino-config-init hue-config-init clickhouse-config-init minio-init superset-init; do
   state=$(docker inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c" 2>/dev/null || echo missing)
   [ "$state" = "exited/0" ] && ok "$c" || fail "$c: $state"
 done
