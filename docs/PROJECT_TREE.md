@@ -137,7 +137,6 @@ tree -a -I '.git|.env|deprecated'
 | --- | --- |
 | connectors/ | [DEBEZIUM](DEBEZIUM.md) |
 | docker/build/, docker/scripts/render.sh | [BUILD](BUILD.md) |
-| docker/build/Dockerfile.superset, docker/scripts/superset-init.sh, docker/etc/superset/ | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | docker/compose.yaml | [INFRASTRUCTURE](INFRASTRUCTURE.md) |
 | docker/jikkou/ | [JIKKOU_CONFIG](JIKKOU_CONFIG.md) |
 | docker/init/source/ | [SOURCE_CONFIG](SOURCE_CONFIG.md) |
@@ -145,6 +144,7 @@ tree -a -I '.git|.env|deprecated'
 | docker/etc/hue/, hue-config-init.sh, hue-user-init.sh | [HUE_CONFIG](HUE_CONFIG.md) |
 | docker/init/iceberg/ | [ICEBERG_CONFIG](ICEBERG_CONFIG.md) |
 | docker/init/clickhouse/, docker/etc/clickhouse/, clickhouse-config-init.sh, ch-query.sh | [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md) |
+| docker/scripts/superset-init.sh, docker/etc/superset/ | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | docker/scripts/minio-init.sh | [MINIO_CONFIG](MINIO_CONFIG.md) |
 | docker/scripts/smoke-*.sh, .github/workflows/smoke.yml | [SMOKE_TEST](SMOKE_TEST.md) |
 | README.md | [README](../README.md) |

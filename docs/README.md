@@ -40,4 +40,4 @@ Trino / ClickHouse), плюс BI-слой поверх ClickHouse (Superset).
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | Снимок структуры проекта lakehouse (tree -a -I '.git|.env|deprecated') с картой: какой документ о... |
 
 ---
-*Последняя генерация: 2026-12-26 15:20*
+*Последняя генерация: 2026-12-26 15:48*

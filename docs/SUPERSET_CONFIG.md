@@ -42,19 +42,6 @@ databases/clickhouse-connect.tpl рендерится в YAML с кредами
 CH из .env (тот же приём, что у Trino/ClickHouse/Hue,
 см. [BUILD](BUILD.md)).
 
-## Образ Superset
-
-```bash
-cat docker/build/Dockerfile.superset
-```
-```dockerfile
-FROM apache/superset:6.1.0
-
-USER root
-RUN uv pip install --python /app/.venv/bin/python --no-cache clickhouse-connect==1.14.0
-USER superset
-```
-
 ## superset-init.sh
 
 ```bash

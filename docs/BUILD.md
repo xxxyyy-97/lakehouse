@@ -121,6 +121,24 @@ apk add --no-cache curl unzip здесь осознанно оставлен: с
 устойчивее busybox wget против капризов
 hub-downloads.confluent.io и repo1.maven.org.
 
+## Superset с драйвером ClickHouse
+
+```bash
+cat docker/build/Dockerfile.superset
+```
+```dockerfile
+FROM apache/superset:6.1.0
+
+USER root
+RUN uv pip install --python /app/.venv/bin/python --no-cache clickhouse-connect==1.14.0
+USER superset
+```
+
+Финальный образ — apache/superset, сверху ставится
+clickhouse-connect (pip install) для SQL Lab и чартов поверх
+ClickHouse. Остальные детали — [SUPERSET_CONFIG](SUPERSET_CONFIG.md):
+init-контейнер superset-init, дашборд-бандл и smoke.
+
 > [!WARNING]
 > Плагины скачиваются при сборке. Если hub-downloads.confluent.io
 > или repo1.maven.org обрывают соединение внутри Docker build —
