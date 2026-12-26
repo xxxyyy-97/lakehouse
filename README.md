@@ -20,7 +20,8 @@ CDC pipeline: PostgreSQL → Debezium → Kafka → два параллельн�
 | Lakehouse | Apache Iceberg (JDBC catalog) + Parquet, запросы через Trino |
 | Serving   | ClickHouse: S3 engine над журналом (SCD2 на refreshable MV), Iceberg engine над CDC-таблицами |
 | GitOps    | jikkou — декларативное применение коннекторов |
-| UI        | Hue, Kafka UI, DBeaver |
+| BI        | Superset 6.1.0: дашборд CDC_Pipeline_Health над представлениями bi.* в ClickHouse |
+| UI        | Hue, Kafka UI, DBeaver, Superset |
 
 ## Быстрый старт
 
@@ -49,6 +50,7 @@ bash scripts/smoke-checks.sh             # init-контейнеры завер�
 bash scripts/smoke-apply-connectors.sh   # jikkou apply (идемпотентно)
 bash scripts/smoke-e2e-orders.sh         # снапшот → INSERT → Kafka → MinIO → CH → UPDATE → DELETE
 bash scripts/smoke-e2e-payments.sh       # то же для payments + партиционность и водяные знаки
+bash scripts/smoke-superset.sh           # Superset жив, бандл импортирован, чарты исполняются
 ```
 Тот же набор гоняется в CI ([.github/workflows/smoke.yml](.github/workflows/smoke.yml)).
 
@@ -84,6 +86,10 @@ docker compose exec trino trino --execute \
 
 ### Kafka UI
 `http://localhost:8085`, кластер `local`, коннекторы видны во вкладке Connectors (адрес connect уже прописан в env сервиса).
+
+### Superset
+`http://localhost:8088`, вход: `SUPERSET_ADMIN_USER`/`SUPERSET_ADMIN_PASSWORD` из `.env`.
+Дашборд CDC_Pipeline_Health импортируется автоматически контейнером superset-init.
 
 ### CDC журнал в ClickHouse
 Проверить удобно обёрткой ch-query:

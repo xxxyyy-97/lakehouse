@@ -24,9 +24,10 @@ uv run docs-gen --config docs/docs.yml
 - `docker/compose.yaml` — единственный compose-файл
 - `docker/etc/**/*.tpl` - шаблоны конфигов, рендерятся init-сервисами через render.sh (см. [docs/BUILD.md](docs/BUILD.md))
 - `docker/init/<service>/` — SQL и sh-раннеры, исполняются entrypoint'ом образа или CLI
-- `docker/scripts/` — shell-скрипты отдельных init-сервисов (envsubst, wait-loop, mc, hue CLI)
+- `docker/scripts/` — shell-скрипты отдельных init-сервисов (render.sh, wait-loop, mc, hue CLI)
 - `docker/build/Dockerfile.connect` — сборка образа Connect с S3 и Iceberg плагинами
 - `docker/build/Dockerfile.render` — сборка образа-шаблонизатора (render)
+- `docker/build/Dockerfile.superset` — сборка образа Superset с драйвером ClickHouse (см. [docs/SUPERSET_CONFIG.md](docs/SUPERSET_CONFIG.md))
 - `docker/jikkou/` — конфигурация jikkou (contexts.json + application.conf)
 - `docs/*.md` - автоматически сгенерированная документация с помощью [docs-gen](https://github.com/xxxyyy-97/docs-gen) на основе манифеста `docs/docs.yml`
 
@@ -79,7 +80,7 @@ uv run docs-gen --config docs/docs.yml
 - Удаление коннектора: аннотация `jikkou.io/delete: true` → apply → git rm. Просто удалить YAML недостаточно.
 - S3 sink: `json.decimal.format: NUMERIC` обязателен для numeric полей. Без него amount придёт как base64.
 - S3 sink: ParquetFormat НЕ работает с JsonConverter. Только AvroConverter/ProtobufConverter/JsonSchemaConverter. Для NDJSON используй JsonFormat.
-- flush.size и rotate.schedule.interval.ms тюнятся под нагрузку. Стенд: 10/5000. Продакшен: 1000/60000.
+- flush.size и rotate.schedule.interval.ms тюнятся под нагрузку.
 - Iceberg sink: `iceberg.table.demo.<таблица>.partition-by` применяется ТОЛЬКО при
   авто-создании таблицы и должен называть таблицу именно этого коннектора. Правило
   для orders_cdc в манифесте payments не срабатывает молча (таблица создаётся плоской),
@@ -94,14 +95,17 @@ uv run docs-gen --config docs/docs.yml
   уезжают следующим циклом.
 - Iceberg sink: tasksMax = числу партиций топика (orders 1, payments 4).
 
-### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh)
-- Порядок: checks → apply → e2e. checks проверяет ТОЛЬКО доступность
+### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh, smoke-superset.sh)
+- Порядок: checks → apply → e2e → superset. checks проверяет ТОЛЬКО доступность
   сервисов — данных в CH ещё нет, коннекторы не применены. Не добавляй
   в checks ожидание снапшота/данных.
 - Предусловие снапшота (min(kafka_offset)=0) проверяется в e2e-orders,
   после apply.
-- Iceberg-путь автоматического сценария пока не имеет: проверка ручная по регламенту
-  из [docs/SMOKE_TEST.md] (латентность ≤60 c, «Commit timeout reached» — норма).
+- Iceberg-путь частично автоматизирован: e2e-сценарии создают lake.*_parquet
+  (Iceberg engine, CREATE TABLE IF NOT EXISTS) и читают CDC-таблицы из
+  ClickHouse. Ручная проверка — только для того, что автоматика не покрывает:
+  регламент в [docs/SMOKE_TEST.md] (статусы тасок, раскладка групп,
+  партиционирование, независимость групп).
 
 ### Обёртки pg/chq и печать SQL (scripts/smoke-utils.sh)
 - SQL печатается в stderr (echo >&2): stdout перехватывается $(pg ...) —
