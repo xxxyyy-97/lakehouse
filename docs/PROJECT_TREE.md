@@ -39,13 +39,31 @@ tree -a -I '.git|.env|deprecated'
 │   ├── .env.example
 │   ├── build
 │   │   ├── Dockerfile.connect
-│   │   └── Dockerfile.render
+│   │   ├── Dockerfile.render
+│   │   └── Dockerfile.superset
 │   ├── compose.yaml
 │   ├── etc
 │   │   ├── clickhouse
 │   │   │   └── s3-minio.xml.tpl
 │   │   ├── hue
 │   │   │   └── hue.ini.tpl
+│   │   ├── superset
+│   │   │   └── dashboard
+│   │   │       ├── charts
+│   │   │       │   ├── 4.yaml
+│   │   │       │   ├── 5.yaml
+│   │   │       │   ├── 6.yaml
+│   │   │       │   └── Watermarks_3.yaml
+│   │   │       ├── dashboards
+│   │   │       │   └── CDC_Pipeline_Health_1.yaml
+│   │   │       ├── databases
+│   │   │       │   └── clickhouse-connect.tpl
+│   │   │       ├── datasets
+│   │   │       │   └── CH
+│   │   │       │       ├── v_pipeline_metrics_4.yaml
+│   │   │       │       ├── v_state_metrics_5.yaml
+│   │   │       │       └── v_watermark_metrics_3.yaml
+│   │   │       └── metadata.yaml
 │   │   └── trino
 │   │       └── catalog
 │   │           ├── hive.properties.tpl
@@ -53,11 +71,13 @@ tree -a -I '.git|.env|deprecated'
 │   │           └── iceberg_hms.properties.tpl.disabled
 │   ├── init
 │   │   ├── clickhouse
-│   │   │   ├── 01-orders_s3.sql
-│   │   │   ├── 02-watermarks.sql
-│   │   │   ├── 03-orders_hist.sql
-│   │   │   ├── 04-payments_hist.sql
-│   │   │   └── 05-iceberg-tables.sql
+│   │   │   ├── 00-databases.sql
+│   │   │   ├── 10-orders_s3.sql
+│   │   │   ├── 20-watermarks.sql
+│   │   │   ├── 30-orders_hist.sql
+│   │   │   ├── 40-payments_hist.sql
+│   │   │   ├── 50-metrics.sql
+│   │   │   └── 60-bi.sql
 │   │   ├── iceberg
 │   │   │   ├── 01-iceberg-jdbc.sql
 │   │   │   ├── 02-hue-db.sh
@@ -86,7 +106,9 @@ tree -a -I '.git|.env|deprecated'
 │       ├── smoke-checks.sh
 │       ├── smoke-e2e-orders.sh
 │       ├── smoke-e2e-payments.sh
+│       ├── smoke-superset.sh
 │       ├── smoke-utils.sh
+│       ├── superset-init.sh
 │       ├── trino-config-init.sh
 │       └── trino-init.sh
 └── docs
@@ -102,10 +124,11 @@ tree -a -I '.git|.env|deprecated'
     ├── README.md
     ├── SMOKE_TEST.md
     ├── SOURCE_CONFIG.md
+    ├── SUPERSET_CONFIG.md
     ├── TRINO_CONFIG.md
     └── docs.yml
 
-19 directories, 65 files
+26 directories, 81 files
 ```
 
 ## Что где документировано
@@ -114,6 +137,7 @@ tree -a -I '.git|.env|deprecated'
 | --- | --- |
 | connectors/ | [DEBEZIUM](DEBEZIUM.md) |
 | docker/build/, docker/scripts/render.sh | [BUILD](BUILD.md) |
+| docker/build/Dockerfile.superset, docker/scripts/superset-init.sh, docker/etc/superset/ | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | docker/compose.yaml | [INFRASTRUCTURE](INFRASTRUCTURE.md) |
 | docker/jikkou/ | [JIKKOU_CONFIG](JIKKOU_CONFIG.md) |
 | docker/init/source/ | [SOURCE_CONFIG](SOURCE_CONFIG.md) |

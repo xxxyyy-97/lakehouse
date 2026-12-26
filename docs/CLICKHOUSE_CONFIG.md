@@ -2,11 +2,12 @@ path: ~/projects/lakehouse/docs/CLICKHOUSE_CONFIG.md
 description:
 ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
 общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
-и SCD2-витрины для orders и payments. Плюс таблицы Iceberg engine,
-читающие CDC-таблицы Iceberg sink'ов напрямую (05-iceberg-tables.sql),
+и SCD2-витрины для orders и payments. Плюс слой метрик metric.pipeline
+и BI-представления bi.v_*_metrics для Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md)),
 рендер s3-конфига clickhouse-config-init'ом и обёртка ch-query
-для docker exec. Все объекты создаются init-скриптами при старте
-ClickHouse, ручное вмешательство не требуется.
+для docker exec. Постоянные объекты создаются init-скриптами при
+старте ClickHouse; таблицы Iceberg engine lake.*_parquet —
+smoke-сценариями e2e по требованию.
 
 
 ----------
@@ -18,20 +19,20 @@ PG commit → Debezium → Kafka → S3 sink (≤2s) → *_hist (S3 engine)
 
 Максимальная задержка от коммита до SCD2: ~5 секунд.
 
-Инкрементальность держится на водяных знаках (файл 02): MV загрузки берёт
-из lake.watermarks per-partitionный max(kafka_offset) для своего object_name
+Инкрементальность держится на водяных знаках (файл 20): MV загрузки берёт
+из metric.watermarks per-partitionный max(kafka_offset) для своего object_name
 и пропускает только записи сверх воды — h.kafka_offset > ifNull(w.kafka_offset, -1),
-пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (02),
-потом обвязка объектов (03, 04).
+пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (20),
+потом обвязка объектов (30, 40).
 
 Конфигурация и скрипты делятся на три части: шаблон S3-конфига,
 который рендерится при старте (ниже), init-SQL и обёртка ch-query
 для ручных запросов.
 
-Параллельный путь (файл 05): Iceberg-таблицы CDC коннекторов
-(demo.orders_cdc, demo.payments_cdc) читаются напрямую
-Iceberg engine'ом — без S3 engine, MV и водяных знаков:
-актуальный снапшот перечитывается на каждом запросе.
+Над CDC-цепочкой живут ещё два слоя (файлы 50 и 60): метрики
+загрузки в metric.pipeline (лаги батчей) и BI-представления
+bi.v_*_metrics — источник датасетов Superset (см. ниже,
+[SUPERSET_CONFIG](SUPERSET_CONFIG.md)).
 
 ## Конфигурация контейнеров
 
@@ -92,10 +93,14 @@ cat docker/etc/clickhouse/s3-minio.xml.tpl
 | --- | --- | --- | --- |
 | s3-minio.xml | конфиг ClickHouse (config.d) | named collection minio_local: endpoint бакета warehouse и креды MinIO для движков S3 | рендерится при каждом старте init-контейнера |
 
+Схемы делят слои и создаются в 00-databases.sql:
+lake — CDC-журнал и витрины, metric — водяные знаки и метрики,
+bi — представления для Superset.
+
 ## Демо-таблица над Iceberg
 
 ```bash
-cat docker/init/clickhouse/01-orders_s3.sql
+cat docker/init/clickhouse/10-orders_s3.sql
 ```
 ```sql
 -- демо-таблица над Iceberg/Parquet (перенесено из clickhouse-init)
@@ -123,11 +128,11 @@ ClickHouse читает тот же бакет) и тестов S3 engine.
 ## Общая таблица водяных знаков
 
 ```bash
-cat docker/init/clickhouse/02-watermarks.sql
+cat docker/init/clickhouse/20-watermarks.sql
 ```
 ```sql
 -- Единая вода для всех инкрементальных объектов
-CREATE TABLE IF NOT EXISTS lake.watermarks
+CREATE TABLE IF NOT EXISTS metric.watermarks
 (
     object_name     LowCardinality(String),   -- целевой объект: 'orders_versions', ...
     kafka_partition Int32,
@@ -142,17 +147,21 @@ ORDER BY (object_name, kafka_partition);
 
 | Объект | Тип | Назначение | Обновление |
 | --- | --- | --- | --- |
-| lake.watermarks | ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition) | единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи | пишется MV-ами из файлов 03 и 04; читается MV загрузки каждого объекта через FINAL |
+| metric.watermarks | ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition) | единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи | пишется MV-ами из файлов 30 и 40; читается MV загрузки каждого объекта через FINAL |
 
 Строка keyed на пару (object_name, kafka_partition). ReplacingMergeTree(kafka_offset)
 при коллизии ключа оставляет строку с большим kafka_offset — вода монотонна.
 Таблица одна на все объекты: новый CDC-объект добавляет только свой MV-«сниматель»
 воды со своим object_name.
 
+Имя таблицы — metric.watermarks, а object_name хранит полное имя
+целевого объекта ('lake.orders_versions', 'lake.payments_versions')
+— не путать схему хранения со схемой наблюдаемого объекта.
+
 ## Обвязка загрузки orders
 
 ```bash
-cat docker/init/clickhouse/03-orders_hist.sql
+cat docker/init/clickhouse/30-orders_hist.sql
 ```
 ```sql
 -- CDC журнал заказов
@@ -217,8 +226,8 @@ ENGINE = ReplacingMergeTree(kafka_offset)
 ORDER BY (id, valid_from);
 
 --Вода
-CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_orders_versions_mv
-TO lake.watermarks AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS metric.watermarks_orders_versions_mv
+TO metric.watermarks AS
 SELECT
     'lake.orders_versions' AS object_name,
     kafka_partition,
@@ -261,7 +270,7 @@ FROM lake.v_orders_hist AS h
 LEFT JOIN
 (
     SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
-    FROM lake.watermarks FINAL
+    FROM metric.watermarks FINAL
     WHERE object_name = 'lake.orders_versions'
 ) AS w ON h.kafka_partition = w.kafka_partition
 WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)
@@ -277,7 +286,7 @@ ORDER BY h.id, h.kafka_offset;
 | lake.v_orders_hist | VIEW | вычисляемые поля над журналом: op (I/U/D/R), deleted, commit_ts, kafka_ts, s3_ts, s3_file | между журналом и MV загрузки | пересчёт на чтении |
 | lake.v_orders_current | VIEW | последняя версия каждой строки (row_number по src_lsn DESC, kafka_offset DESC), op != 'D' | демо/отладочный слой, вне основной цепочки | пересчёт на чтении |
 | lake.orders_versions | ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from) | таблица версий бизнес-атрибутов для SCD2 | приёмник MV загрузки | дописывается refresh'ем MV |
-| lake.watermarks_orders_versions_mv | MV TO lake.watermarks | снимает воду: max(kafka_offset) по партициям orders_versions | после orders_versions | пишет при каждом refresh |
+| metric.watermarks_orders_versions_mv | MV TO metric.watermarks | снимает воду: object_name = 'lake.orders_versions', max(kafka_offset) по партициям | после orders_versions | пишет при каждом refresh |
 | lake.orders_versions_mv | MV REFRESH EVERY 2 SECOND APPEND | инкрементальная загрузка: записи журнала сверх воды, op IN ('I','U','D','R') | v_orders_hist → orders_versions | авто-refresh каждые 2 секунды |
 | lake.v_orders_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
 
@@ -318,7 +327,7 @@ WHERE toDateTime64('2026-12-05 13:00:00', 3, 'UTC') BETWEEN valid_from AND valid
 ## Обвязка загрузки payments
 
 ```bash
-cat docker/init/clickhouse/04-payments_hist.sql
+cat docker/init/clickhouse/40-payments_hist.sql
 ```
 ```sql
 -- CDC журнал платежей
@@ -378,8 +387,8 @@ ORDER BY (id, valid_from)
 PARTITION BY toYYYYMM(valid_from);
 
 -- Вода: пер-партиционная, та же общая таблица
-CREATE MATERIALIZED VIEW IF NOT EXISTS lake.watermarks_payments_versions_mv
-TO lake.watermarks AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS metric.watermarks_payments_versions_mv
+TO metric.watermarks AS
 SELECT
     'lake.payments_versions' AS object_name,
     kafka_partition,
@@ -410,7 +419,7 @@ FROM lake.v_payments_hist AS h
 LEFT JOIN
 (
     SELECT kafka_partition, toNullable(kafka_offset) as kafka_offset
-    FROM lake.watermarks FINAL
+    FROM metric.watermarks FINAL
     WHERE object_name = 'lake.payments_versions'
 ) AS w ON h.kafka_partition = w.kafka_partition
 WHERE h.kafka_offset > ifNull(w.kafka_offset, -1)
@@ -425,14 +434,14 @@ ORDER BY h.id, h.kafka_offset;
 | lake.payments_hist | S3 engine, JSONEachRow | сырой CDC-журнал payments: NDJSON-объекты из MinIO | вход инкремента: Kafka → sink → MinIO → CH | пассивно: дописывает sink |
 | lake.v_payments_hist | VIEW | те же вычисляемые поля, что у v_orders_hist | между журналом и MV загрузки | пересчёт на чтении |
 | lake.payments_versions | ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from), PARTITION BY toYYYYMM(valid_from) | таблица версий бизнес-атрибутов для SCD2 | приёмник MV загрузки | дописывается refresh'ем MV |
-| lake.watermarks_payments_versions_mv | MV TO lake.watermarks | снимает воду: object_name = 'lake.payments_versions' | после payments_versions | пишет при каждом refresh |
+| metric.watermarks_payments_versions_mv | MV TO metric.watermarks | снимает воду: object_name = 'lake.payments_versions', max(kafka_offset) по партициям | после payments_versions | пишет при каждом refresh |
 | lake.payments_versions_mv | MV REFRESH EVERY 2 SECOND APPEND | инкрементальная загрузка: записи журнала сверх per-partitionной воды, op IN ('I','U','D','R') | v_payments_hist → payments_versions | авто-refresh каждые 2 секунды |
 | lake.v_payments_scd2 | VIEW | SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted | выходной слой ETL | пересчёт на чтении |
 
 Ключевые отличия payments от orders:
 
 - топик app.public.payments четырёхпартиционный, ключ — пара (id, user_id):
-  и журнальный путь `partition=*`, и per-partitionная вода из файла 02 обязательны
+  и журнальный путь `partition=*`, и per-partitionная вода из файла 20 обязательны
   — у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
 - payments_versions партиционирована по месяцу valid_from:
   при росте объёма старые месяцы можно дропать без перезаливки;
@@ -446,51 +455,138 @@ WHERE is_current = 1 AND is_deleted = 0
 ORDER BY kafka_partition;
 ```
 
-## Таблицы Iceberg engine над CDC-таблицами
+## Метрики пайплайна
 
 ```bash
-cat docker/init/clickhouse/05-iceberg-tables.sql
+cat docker/init/clickhouse/50-metrics.sql
 ```
 ```sql
-CREATE TABLE lake.orders_parquet
-ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/orders_cdc/');
+CREATE TABLE IF NOT EXISTS metric.pipeline
+(
+    stream          LowCardinality(String),  -- 'orders' / 'payments'
+    kafka_partition Int32,
+    kafka_offset    Int64,                    -- макс. смещение батча по партиции
+    batch_ts        DateTime64(3, 'UTC'),     -- момент загрузки батча = ingest_ts
+    lag_fresh       Float64,                  -- лаг самой свежей транзакции батча, сек
+    lag_worst       Float64,                  -- лаг самой старой строки батча, сек
+    rows_cnt        UInt64
+)
+ENGINE = ReplacingMergeTree(batch_ts)
+ORDER BY (stream, kafka_partition);
 
-CREATE TABLE lake.payments_parquet
-ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/payments_cdc/');
+CREATE MATERIALIZED VIEW IF NOT EXISTS metric.pipeline_orders_mv
+TO metric.pipeline AS
+SELECT
+    'lake.orders_versions'      AS stream,
+    ingest_ts                   AS batch_ts,
+    kafka_partition,
+    max(kafka_offset)           AS kafka_offset,
+    toFloat64(min(ingest_ts - valid_from)) AS lag_fresh,
+    toFloat64(max(ingest_ts - valid_from)) AS lag_worst,
+    count()                     AS rows_cnt
+FROM lake.orders_versions
+GROUP BY stream, batch_ts, kafka_partition;
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS metric.pipeline_payments_mv
+TO metric.pipeline AS
+SELECT
+    'lake.payments_versions'    AS stream,
+    ingest_ts                   AS batch_ts,
+    kafka_partition,
+    max(kafka_offset)           AS kafka_offset,
+    toFloat64(min(ingest_ts - valid_from)) AS lag_fresh,
+    toFloat64(max(ingest_ts - valid_from)) AS lag_worst,
+    count()                     AS rows_cnt
+FROM lake.payments_versions
+GROUP BY stream, batch_ts, kafka_partition;
 ```
 
-### Описание orders_parquet и payments_parquet
+### Описание метрик
 
-| Объект | Тип | Назначение | Место в ETL | Обновление |
-| --- | --- | --- | --- | --- |
-| lake.orders_parquet | Iceberg engine | CDC-журнал orders: Iceberg-таблица demo.orders_cdc, читается по пути метаданных в MinIO | путь Trino/CH, вне SCD2-цепочки | данные — без REFRESH: снапшот перечитывается на каждом запросе |
-| lake.payments_parquet | Iceberg engine | то же для demo.payments_cdc | то же | то же |
+| Объект | Тип | Назначение | Обновление |
+| --- | --- | --- | --- |
+| metric.pipeline | ReplacingMergeTree(batch_ts), ORDER BY (stream, kafka_partition) | строка на батч загрузки: stream ('lake.orders_versions' / 'lake.payments_versions'), kafka_partition, kafka_offset (макс. в батче), batch_ts (= ingest_ts), lag_fresh, lag_worst, rows_cnt | дописывается MV-ами при каждом refresh таблиц версий |
+| metric.pipeline_orders_mv | MV TO metric.pipeline | лаги батча orders: toFloat64(min/max(ingest_ts - valid_from)) → lag_fresh (самая свежая строка) / lag_worst (самая старая) | срабатывает на вставку в lake.orders_versions |
+| metric.pipeline_payments_mv | MV TO metric.pipeline | то же для lake.payments_versions | то же |
 
-Креды в DDL не указываются: сервер берёт их из конфига
-(S3-настройки в /etc/clickhouse-server/config.d, рендерит
-clickhouse-config-init). Схема тоже не объявляется — типы
-читаются из метаданных Iceberg-таблицы.
+Лаг меряется от valid_from (время коммита в PostgreSQL, см. SCD2-цепочку
+выше) до ingest_ts (момент вставки в таблицу версий) — то есть от коммита
+в источнике до попадания в ClickHouse. ReplacingMergeTree(batch_ts)
+при повторных refresh-ах замещает строки по ключу (stream, kafka_partition)
+— слой хранит метрики последних батчей, чтение через FINAL.
 
-Отличие от lake.orders_s3 (S3 engine с glob data/*.parquet):
-- glob-скан читает файлы мимо метаданных Iceberg: нет
-  снапшотов, нет delete-файлов, схема прилипает к списку
-  файлов. Для CDC-журнала коннектора это опасно: перезапись
-  или компакция сломают картину (дубликаты, «живые» удалённые
-  строки). orders_s3 безопасен лишь потому, что его таблица
-  Trino append-only и вне CDC;
-- Iceberg engine читает актуальный снапшот через metadata/:
-  новые события видны на каждом запросе без REFRESH,
-  латентность та же, что у Trino (insert 10–25 c, u/d до
-  ~55 c, см. [DEBEZIUM](DEBEZIUM.md)).
+stream — то же соглашение «полное имя наблюдаемого объекта», что у
+object_name в metric.watermarks.
 
-SYSTEM REFRESH TABLE lake.orders_parquet нужен только после
-эволюции схемы таблицы — данные он не затрагивает.
+## BI-представления
 
-Типы на стенде: commit_ts_ms — Int64 (epoch ms), читаемое
-время — toDateTime64(commit_ts_ms / 1000, 3); kafka_ts_ms —
-сразу DateTime64; updated_at — varchar (колонка PG без
-триггера, реальное время изменения — commit_ts_ms,
-см. [DEBEZIUM](DEBEZIUM.md)).
+```bash
+cat docker/init/clickhouse/60-bi.sql
+```
+```sql
+CREATE VIEW IF NOT EXISTS bi.v_watermark_metrics AS
+SELECT object_name, kafka_partition, kafka_offset, updated_at
+FROM metric.watermarks w final;
+
+
+CREATE VIEW IF NOT EXISTS bi.v_pipeline_metrics AS
+SELECT stream, kafka_partition, kafka_offset, batch_ts, lag_fresh, 
+rows_cnt, dateDiff('second', batch_ts, now64(3)) AS data_age
+FROM metric.pipeline p final;
+
+CREATE VIEW IF NOT EXISTS bi.v_state_metrics AS
+WITH (SELECT now64(3, 'UTC')) AS snap_ts
+SELECT
+    'lake.v_orders_scd2' AS stream,
+    snap_ts AS ts,
+    multiIf(is_current = 1 AND is_deleted = 1, 'удалён',
+            is_current = 1, 'живой',
+            'история') AS state,
+    count() AS cnt,
+    max(kafka_offset) as kafka_offset
+FROM lake.v_orders_scd2
+GROUP BY state
+UNION ALL
+SELECT
+    'lake.v_payments_scd2',
+    snap_ts,
+    multiIf(is_current = 1 AND is_deleted = 1, 'удалён',
+            is_current = 1, 'живой',
+            'история') AS state,
+    count(),
+    max(kafka_offset)
+FROM lake.v_payments_scd2
+GROUP BY state;
+```
+
+### Описание представлений
+
+| Объект | Назначение | Источник |
+| --- | --- | --- |
+| bi.v_pipeline_metrics | метрики пайплайна + вычисляемая data_age — секунд с batch_ts до текущего момента (dateDiff от now64(3)); lag_worst в представление не выведен | metric.pipeline FINAL |
+| bi.v_watermark_metrics | водяные знаки: object_name, kafka_partition, kafka_offset, updated_at | metric.watermarks FINAL |
+| bi.v_state_metrics | распределение строк обеих SCD2-витрин по состояниям живой / удалён / история на момент запроса (снапшот now64(3) внутри запроса), count() и max(kafka_offset) по состоянию | lake.v_orders_scd2 и lake.v_payments_scd2 через UNION ALL |
+
+Схема bi — чистая проекция над lake/metric без собственного хранения:
+представления пересчитываются на каждом запросе, данные не дублируются.
+Представления — источники датасетов Superset
+([SUPERSET_CONFIG](SUPERSET_CONFIG.md)).
+
+## Таблицы Iceberg engine над CDC-таблицами
+
+lake.orders_parquet и lake.payments_parquet (ENGINE = Iceberg)
+читают CDC-таблицы Iceberg sink'ов (demo.orders_cdc,
+demo.payments_cdc) напрямую по метаданным в MinIO: актуальный
+снапшот перечитывается на каждом запросе — без S3 engine,
+MV и водяных знаков.
+
+Создаются не init-скриптами, а smoke-сценариями e2e по
+требованию: CREATE TABLE IF NOT EXISTS ... ENGINE = Iceberg(...)
+на префикс iceberg/demo/*_cdc/ бакета warehouse
+(см. [SMOKE_TEST](SMOKE_TEST.md)). IF NOT EXISTS делает шаг
+идемпотентным. Креды в DDL не указываются — берутся из
+конфига (named collection, см. s3-minio.xml.tpl выше),
+схема читается из метаданных Iceberg-таблицы.
 
 ## ch-query.sh — обёртка над clickhouse-client
 

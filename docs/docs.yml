@@ -7,10 +7,10 @@ project:
     title: Архитектура и инфраструктура lakehouse
     intro: |
       Этот набор документов предоставляет полный технический контекст системы
-      Lakehouse на базе MinIO/S3, ClickHouse, Trino и Hue,
+      Lakehouse на базе MinIO/S3, ClickHouse, Trino, Hue и Superset,
       включая два CDC-пути: S3-журналы (PostgreSQL → Debezium → Kafka →
       S3 → ClickHouse) и Iceberg-журналы (Kafka → Iceberg sink → MinIO →
-      Trino / ClickHouse).
+      Trino / ClickHouse), плюс BI-слой поверх ClickHouse (Superset).
 
       ### Порядок чтения для нового читателя:
       - [INFRASTRUCTURE](./INFRASTRUCTURE.md) — обзор стенда и состав сервисов;
@@ -74,6 +74,7 @@ project:
             - ["trino", "trinodb/trino:latest", "8080", "Trino", "[TRINO_CONFIG](TRINO_CONFIG.md)"]
             - ["hue", "gethue/hue:latest", "8888", "Hue", "[HUE_CONFIG](HUE_CONFIG.md)"]
             - ["clickhouse", "clickhouse/clickhouse-server:25.8", "8123,9002", "ClickHouse", "[CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)"]
+            - ["superset", "lakehouse/superset:local", "8088", "BI-дашборды поверх ClickHouse", "[SUPERSET_CONFIG](SUPERSET_CONFIG.md)"]
             - ["jikkou", "streamthoughts/jikkou:latest", "нет (tools profile)", "GitOps-управление коннекторами", "[JIKKOU_CONFIG](JIKKOU_CONFIG.md)"]
         - type: table
           title: Init-контейнеры (запускаются один раз)
@@ -85,6 +86,7 @@ project:
             - ["hue-config-init", "рендеринг hue.ini.tpl (render.sh)", "[HUE_CONFIG](HUE_CONFIG.md), [BUILD](BUILD.md)"]
             - ["trino-init", "создание схемы iceberg и демо-таблицы orders", "[TRINO_CONFIG](TRINO_CONFIG.md)"]
             - ["hue-user-init", "создание суперпользователя Hue", "[HUE_CONFIG](HUE_CONFIG.md)"]
+            - ["superset-init", "создание админа Superset и импорт дашборд-бандла", "[SUPERSET_CONFIG](SUPERSET_CONFIG.md)"]
             - ["iceberg-db init", "01-iceberg-jdbc.sql, 02-hue-db", "[ICEBERG_CONFIG](ICEBERG_CONFIG.md)"]
             - ["source init", "роль debezium, таблицы orders/payments, grants", "[SOURCE_CONFIG](SOURCE_CONFIG.md)"]
         - cmd: cat
@@ -101,8 +103,9 @@ project:
             - ["HUE_DB_USER / HUE_DB_PASSWORD / HUE_DB_NAME", "iceberg-db, hue", "роль и база метаданных Hue ([HUE_CONFIG](HUE_CONFIG.md))"]
             - ["HUE_SECRET_KEY", "hue", "ключ сессий в hue.ini ([HUE_CONFIG](HUE_CONFIG.md))"]
             - ["HUE_ADMIN_USER / HUE_ADMIN_PASSWORD / HUE_ADMIN_EMAIL", "hue-user-init", "суперпользователь Hue ([HUE_CONFIG](HUE_CONFIG.md))"]
-            - ["CLICKHOUSE_USER / CLICKHOUSE_PASSWORD", "clickhouse, ch-query, smoke-*", "креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md))"]
-            - ["EXPECTED_CATALOGS", "smoke-checks", "ожидаемый список каталогов Trino; по умолчанию hive,iceberg,system ([SMOKE_TEST](SMOKE_TEST.md))"]
+            - ["CLICKHOUSE_USER / CLICKHOUSE_PASSWORD", "clickhouse, ch-query, smoke-*, superset", "креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md))"]
+            - ["SUPERSET_ADMIN_USER / SUPERSET_ADMIN_PASSWORD", "superset-init, smoke-superset", "админ Superset: создание при init и логин по API ([SUPERSET_CONFIG](SUPERSET_CONFIG.md), [SMOKE_TEST](SMOKE_TEST.md))"]
+            - ["SUPERSET_SECRET_KEY", "superset", "ключ сессий Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md))"]
         - type: text
           body: |
             Значения в .env.example рабочие: CI стартует стенд на них без
@@ -555,9 +558,9 @@ project:
       render: 50
       file: BUILD.md
       description: |
-        Сборка образов стенда: Dockerfile.connect (Kafka Connect с S3-плагином)
-        и Dockerfile.render (база для init-контейнеров, рендер конфигов из шаблонов).
-        render.sh — замена envsubst без установки gettext.
+        Сборка образов стенда: Dockerfile.connect (Kafka Connect с S3-плагином),
+        Dockerfile.render (база для init-контейнеров, рендер конфигов из шаблонов)
+        и Dockerfile.superset (BI-слой). render.sh — замена envsubst без установки gettext.
       content:
         - type: table
           title: Что собирается
@@ -565,6 +568,7 @@ project:
           rows:
             - ["lakehouse/connect:local", "build/Dockerfile.connect", "при смене S3_VERSION, ICEBERG_VERSION или после docker compose build --no-cache", "connect"]
             - ["lakehouse/render:local", "build/Dockerfile.render", "редко: образ содержит только render.sh", "hue-config-init, trino-config-init, clickhouse-config-init"]
+            - ["lakehouse/superset:local", "build/Dockerfile.superset", "при изменении Dockerfile.superset или docker compose build --no-cache", "superset, superset-init"]
         - cmd: cat
           args: docker/build/Dockerfile.render
           title: Базовый образ init-контейнеров
@@ -619,18 +623,19 @@ project:
             или repo1.maven.org обрывают соединение внутри Docker build —
             скачайте артефакты на хост и замените curl-этап на COPY
             в Dockerfile.
-
+ 
     - item: clickhouse_config
       render: 60
       file: CLICKHOUSE_CONFIG.md
       description: |
         ClickHouse-часть CDC pipeline: чтение CDC-журнала из MinIO через S3 engine,
         общая таблица водяных знаков, инкрементальная загрузка в таблицы версий
-        и SCD2-витрины для orders и payments. Плюс таблицы Iceberg engine,
-        читающие CDC-таблицы Iceberg sink'ов напрямую (05-iceberg-tables.sql),
+        и SCD2-витрины для orders и payments. Плюс слой метрик metric.pipeline
+        и BI-представления bi.v_*_metrics для Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md)),
         рендер s3-конфига clickhouse-config-init'ом и обёртка ch-query
-        для docker exec. Все объекты создаются init-скриптами при старте
-        ClickHouse, ручное вмешательство не требуется.
+        для docker exec. Постоянные объекты создаются init-скриптами при
+        старте ClickHouse; таблицы Iceberg engine lake.*_parquet —
+        smoke-сценариями e2e по требованию.
       content:
         - type: text
           body: |
@@ -641,20 +646,20 @@ project:
 
             Максимальная задержка от коммита до SCD2: ~5 секунд.
 
-            Инкрементальность держится на водяных знаках (файл 02): MV загрузки берёт
-            из lake.watermarks per-partitionный max(kafka_offset) для своего object_name
+            Инкрементальность держится на водяных знаках (файл 20): MV загрузки берёт
+            из metric.watermarks per-partitionный max(kafka_offset) для своего object_name
             и пропускает только записи сверх воды — h.kafka_offset > ifNull(w.kafka_offset, -1),
-            пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (02),
-            потом обвязка объектов (03, 04).
+            пустая вода = читать всё с нуля. Файлы выполняются по алфавиту: сначала вода (20),
+            потом обвязка объектов (30, 40).
 
             Конфигурация и скрипты делятся на три части: шаблон S3-конфига,
             который рендерится при старте (ниже), init-SQL и обёртка ch-query
             для ручных запросов.
 
-            Параллельный путь (файл 05): Iceberg-таблицы CDC коннекторов
-            (demo.orders_cdc, demo.payments_cdc) читаются напрямую
-            Iceberg engine'ом — без S3 engine, MV и водяных знаков:
-            актуальный снапшот перечитывается на каждом запросе.
+            Над CDC-цепочкой живут ещё два слоя (файлы 50 и 60): метрики
+            загрузки в metric.pipeline (лаги батчей) и BI-представления
+            bi.v_*_metrics — источник датасетов Superset (см. ниже,
+            [SUPERSET_CONFIG](SUPERSET_CONFIG.md)).
         - type: text
           title: Конфигурация контейнеров
           body: |
@@ -683,8 +688,13 @@ project:
           headers: ["Файл", "Тип", "Назначение", "Обновление"]
           rows:
             - ["s3-minio.xml", "конфиг ClickHouse (config.d)", "named collection minio_local: endpoint бакета warehouse и креды MinIO для движков S3", "рендерится при каждом старте init-контейнера"]
+        - type: text
+          body: |
+            Схемы делят слои и создаются в 00-databases.sql:
+            lake — CDC-журнал и витрины, metric — водяные знаки и метрики,
+            bi — представления для Superset.
         - cmd: cat
-          args: docker/init/clickhouse/01-orders_s3.sql
+          args: docker/init/clickhouse/10-orders_s3.sql
           title: Демо-таблица над Iceberg
         - type: table
           title: Описание orders_s3
@@ -699,22 +709,26 @@ project:
             Нужен для проверки интероперабельности озерного пути (Trino пишет —
             ClickHouse читает тот же бакет) и тестов S3 engine.
         - cmd: cat
-          args: docker/init/clickhouse/02-watermarks.sql
+          args: docker/init/clickhouse/20-watermarks.sql
           title: Общая таблица водяных знаков
         - type: table
           title: Описание watermarks
           title_level: 3
           headers: ["Объект", "Тип", "Назначение", "Обновление"]
           rows:
-            - ["lake.watermarks", "ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition)", "единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи", "пишется MV-ами из файлов 03 и 04; читается MV загрузки каждого объекта через FINAL"]
+            - ["metric.watermarks", "ReplacingMergeTree(kafka_offset), ORDER BY (object_name, kafka_partition)", "единая вода для всех инкрементальных объектов: per-partitionный офсет последней учтённой записи", "пишется MV-ами из файлов 30 и 40; читается MV загрузки каждого объекта через FINAL"]
         - type: text
           body: |
             Строка keyed на пару (object_name, kafka_partition). ReplacingMergeTree(kafka_offset)
             при коллизии ключа оставляет строку с большим kafka_offset — вода монотонна.
             Таблица одна на все объекты: новый CDC-объект добавляет только свой MV-«сниматель»
             воды со своим object_name.
+
+            Имя таблицы — metric.watermarks, а object_name хранит полное имя
+            целевого объекта ('lake.orders_versions', 'lake.payments_versions')
+            — не путать схему хранения со схемой наблюдаемого объекта.
         - cmd: cat
-          args: docker/init/clickhouse/03-orders_hist.sql
+          args: docker/init/clickhouse/30-orders_hist.sql
           title: Обвязка загрузки orders
         - type: table
           title: Описание процесса
@@ -725,7 +739,7 @@ project:
             - ["lake.v_orders_hist", "VIEW", "вычисляемые поля над журналом: op (I/U/D/R), deleted, commit_ts, kafka_ts, s3_ts, s3_file", "между журналом и MV загрузки", "пересчёт на чтении"]
             - ["lake.v_orders_current", "VIEW", "последняя версия каждой строки (row_number по src_lsn DESC, kafka_offset DESC), op != 'D'", "демо/отладочный слой, вне основной цепочки", "пересчёт на чтении"]
             - ["lake.orders_versions", "ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from)", "таблица версий бизнес-атрибутов для SCD2", "приёмник MV загрузки", "дописывается refresh'ем MV"]
-            - ["lake.watermarks_orders_versions_mv", "MV TO lake.watermarks", "снимает воду: max(kafka_offset) по партициям orders_versions", "после orders_versions", "пишет при каждом refresh"]
+            - ["metric.watermarks_orders_versions_mv", "MV TO metric.watermarks", "снимает воду: object_name = 'lake.orders_versions', max(kafka_offset) по партициям", "после orders_versions", "пишет при каждом refresh"]
             - ["lake.orders_versions_mv", "MV REFRESH EVERY 2 SECOND APPEND", "инкрементальная загрузка: записи журнала сверх воды, op IN ('I','U','D','R')", "v_orders_hist → orders_versions", "авто-refresh каждые 2 секунды"]
             - ["lake.v_orders_scd2", "VIEW", "SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted", "выходной слой ETL", "пересчёт на чтении"]
         - type: text
@@ -764,7 +778,7 @@ project:
               AND is_deleted = 0;
             ```
         - cmd: cat
-          args: docker/init/clickhouse/04-payments_hist.sql
+          args: docker/init/clickhouse/40-payments_hist.sql
           title: Обвязка загрузки payments
         - type: table
           title: Описание процесса
@@ -774,7 +788,7 @@ project:
             - ["lake.payments_hist", "S3 engine, JSONEachRow", "сырой CDC-журнал payments: NDJSON-объекты из MinIO", "вход инкремента: Kafka → sink → MinIO → CH", "пассивно: дописывает sink"]
             - ["lake.v_payments_hist", "VIEW", "те же вычисляемые поля, что у v_orders_hist", "между журналом и MV загрузки", "пересчёт на чтении"]
             - ["lake.payments_versions", "ReplacingMergeTree(kafka_offset), ORDER BY (id, valid_from), PARTITION BY toYYYYMM(valid_from)", "таблица версий бизнес-атрибутов для SCD2", "приёмник MV загрузки", "дописывается refresh'ем MV"]
-            - ["lake.watermarks_payments_versions_mv", "MV TO lake.watermarks", "снимает воду: object_name = 'lake.payments_versions'", "после payments_versions", "пишет при каждом refresh"]
+            - ["metric.watermarks_payments_versions_mv", "MV TO metric.watermarks", "снимает воду: object_name = 'lake.payments_versions', max(kafka_offset) по партициям", "после payments_versions", "пишет при каждом refresh"]
             - ["lake.payments_versions_mv", "MV REFRESH EVERY 2 SECOND APPEND", "инкрементальная загрузка: записи журнала сверх per-partitionной воды, op IN ('I','U','D','R')", "v_payments_hist → payments_versions", "авто-refresh каждые 2 секунды"]
             - ["lake.v_payments_scd2", "VIEW", "SCD2-витрина: FINAL + lead → valid_to, is_current, is_deleted", "выходной слой ETL", "пересчёт на чтении"]
         - type: text
@@ -782,7 +796,7 @@ project:
             Ключевые отличия payments от orders:
 
             - топик app.public.payments четырёхпартиционный, ключ — пара (id, user_id):
-              и журнальный путь `partition=*`, и per-partitionная вода из файла 02 обязательны
+              и журнальный путь `partition=*`, и per-partitionная вода из файла 20 обязательны
               — у orders топик однопартиционный, и JOIN воды вырождается в одну строку;
             - payments_versions партиционирована по месяцу valid_from:
               при росте объёма старые месяцы можно дропать без перезаливки;
@@ -796,42 +810,59 @@ project:
             ORDER BY kafka_partition;
             ```
         - cmd: cat
-          args: docker/init/clickhouse/05-iceberg-tables.sql
-          title: Таблицы Iceberg engine над CDC-таблицами
+          args: docker/init/clickhouse/50-metrics.sql
+          title: Метрики пайплайна
         - type: table
-          title: Описание orders_parquet и payments_parquet
+          title: Описание метрик
           title_level: 3
-          headers: ["Объект", "Тип", "Назначение", "Место в ETL", "Обновление"]
+          headers: ["Объект", "Тип", "Назначение", "Обновление"]
           rows:
-            - ["lake.orders_parquet", "Iceberg engine", "CDC-журнал orders: Iceberg-таблица demo.orders_cdc, читается по пути метаданных в MinIO", "путь Trino/CH, вне SCD2-цепочки", "данные — без REFRESH: снапшот перечитывается на каждом запросе"]
-            - ["lake.payments_parquet", "Iceberg engine", "то же для demo.payments_cdc", "то же", "то же"]
+            - ["metric.pipeline", "ReplacingMergeTree(batch_ts), ORDER BY (stream, kafka_partition)", "строка на батч загрузки: stream ('lake.orders_versions' / 'lake.payments_versions'), kafka_partition, kafka_offset (макс. в батче), batch_ts (= ingest_ts), lag_fresh, lag_worst, rows_cnt", "дописывается MV-ами при каждом refresh таблиц версий"]
+            - ["metric.pipeline_orders_mv", "MV TO metric.pipeline", "лаги батча orders: toFloat64(min/max(ingest_ts - valid_from)) → lag_fresh (самая свежая строка) / lag_worst (самая старая)", "срабатывает на вставку в lake.orders_versions"]
+            - ["metric.pipeline_payments_mv", "MV TO metric.pipeline", "то же для lake.payments_versions", "то же"]
         - type: text
           body: |
-            Креды в DDL не указываются: сервер берёт их из конфига
-            (S3-настройки в /etc/clickhouse-server/config.d, рендерит
-            clickhouse-config-init). Схема тоже не объявляется — типы
-            читаются из метаданных Iceberg-таблицы.
+            Лаг меряется от valid_from (время коммита в PostgreSQL, см. SCD2-цепочку
+            выше) до ingest_ts (момент вставки в таблицу версий) — то есть от коммита
+            в источнике до попадания в ClickHouse. ReplacingMergeTree(batch_ts)
+            при повторных refresh-ах замещает строки по ключу (stream, kafka_partition)
+            — слой хранит метрики последних батчей, чтение через FINAL.
 
-            Отличие от lake.orders_s3 (S3 engine с glob data/*.parquet):
-            - glob-скан читает файлы мимо метаданных Iceberg: нет
-              снапшотов, нет delete-файлов, схема прилипает к списку
-              файлов. Для CDC-журнала коннектора это опасно: перезапись
-              или компакция сломают картину (дубликаты, «живые» удалённые
-              строки). orders_s3 безопасен лишь потому, что его таблица
-              Trino append-only и вне CDC;
-            - Iceberg engine читает актуальный снапшот через metadata/:
-              новые события видны на каждом запросе без REFRESH,
-              латентность та же, что у Trino (insert 10–25 c, u/d до
-              ~55 c, см. [DEBEZIUM](DEBEZIUM.md)).
+            stream — то же соглашение «полное имя наблюдаемого объекта», что у
+            object_name в metric.watermarks.
+        - cmd: cat
+          args: docker/init/clickhouse/60-bi.sql
+          title: BI-представления
+        - type: table
+          title: Описание представлений
+          title_level: 3
+          headers: ["Объект", "Назначение", "Источник"]
+          rows:
+            - ["bi.v_pipeline_metrics", "метрики пайплайна + вычисляемая data_age — секунд с batch_ts до текущего момента (dateDiff от now64(3)); lag_worst в представление не выведен", "metric.pipeline FINAL"]
+            - ["bi.v_watermark_metrics", "водяные знаки: object_name, kafka_partition, kafka_offset, updated_at", "metric.watermarks FINAL"]
+            - ["bi.v_state_metrics", "распределение строк обеих SCD2-витрин по состояниям живой / удалён / история на момент запроса (снапшот now64(3) внутри запроса), count() и max(kafka_offset) по состоянию", "lake.v_orders_scd2 и lake.v_payments_scd2 через UNION ALL"]
+        - type: text
+          body: |
+            Схема bi — чистая проекция над lake/metric без собственного хранения:
+            представления пересчитываются на каждом запросе, данные не дублируются.
+            Представления — источники датасетов Superset
+            ([SUPERSET_CONFIG](SUPERSET_CONFIG.md)).
+        - type: text
+          title: Таблицы Iceberg engine над CDC-таблицами
+          body: |
+            lake.orders_parquet и lake.payments_parquet (ENGINE = Iceberg)
+            читают CDC-таблицы Iceberg sink'ов (demo.orders_cdc,
+            demo.payments_cdc) напрямую по метаданным в MinIO: актуальный
+            снапшот перечитывается на каждом запросе — без S3 engine,
+            MV и водяных знаков.
 
-            SYSTEM REFRESH TABLE lake.orders_parquet нужен только после
-            эволюции схемы таблицы — данные он не затрагивает.
-
-            Типы на стенде: commit_ts_ms — Int64 (epoch ms), читаемое
-            время — toDateTime64(commit_ts_ms / 1000, 3); kafka_ts_ms —
-            сразу DateTime64; updated_at — varchar (колонка PG без
-            триггера, реальное время изменения — commit_ts_ms,
-            см. [DEBEZIUM](DEBEZIUM.md)).
+            Создаются не init-скриптами, а smoke-сценариями e2e по
+            требованию: CREATE TABLE IF NOT EXISTS ... ENGINE = Iceberg(...)
+            на префикс iceberg/demo/*_cdc/ бакета warehouse
+            (см. [SMOKE_TEST](SMOKE_TEST.md)). IF NOT EXISTS делает шаг
+            идемпотентным. Креды в DDL не указываются — берутся из
+            конфига (named collection, см. s3-minio.xml.tpl выше),
+            схема читается из метаданных Iceberg-таблицы.
         - cmd: cat
           args: docker/scripts/ch-query.sh
           title: ch-query.sh — обёртка над clickhouse-client
@@ -880,7 +911,6 @@ project:
         - type: text
           body: |
             Сквозная проверка этой цепочки: [SMOKE_TEST](SMOKE_TEST.md).
-
     - item: minio_config
       render: 70
       file: MINIO_CONFIG.md
@@ -1250,25 +1280,139 @@ project:
             connect: JDBC-каталог Iceberg sink'ов подключается к
             iceberg-db с теми же кредами (см. [DEBEZIUM](DEBEZIUM.md)).
 
+    - item: superset_config
+      render: 88
+      file: SUPERSET_CONFIG.md
+      description: |
+        Superset как BI-слой над ClickHouse: сборка образа (Dockerfile.superset),
+        init-контейнер superset-init (создание админа и импорт дашборд-бандла
+        из YAML), сам бандл в docker/etc/superset/dashboard/ и smoke-проверка
+        smoke-superset.sh ([SMOKE_TEST](SMOKE_TEST.md)).
+      content:
+        - type: text
+          title: Роль в стенде
+          body: |
+            Superset читает ClickHouse напрямую и закрывает BI-часть проекта.
+            Датасеты — представления из init-скрипта 60-bi.sql
+            ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)):
+
+            - bi.v_pipeline_metrics — метрики загрузки батчей по потокам:
+              lag_fresh (лаг самой свежей строки батча), rows_cnt и
+              data_age (возраст данных, сек);
+            - bi.v_state_metrics — распределение строк SCD2-витрин
+              по состояниям живой / удалён / история на момент запроса;
+            - bi.v_watermark_metrics — водяные знаки по объектам и партициям.
+
+            Дашборд CDC_Pipeline_Health собирает четыре чарта: «Метрики
+            пайплайна», «Заказы: состояния», «Платежи: состояния»,
+            «Watermarks: по потокам». Данные в представления bi попадают
+            по CDC-цепочке (см. [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)) —
+            Superset только читает готовый слой и на пайплайн не влияет.
+        - type: text
+          title: Контейнеры
+          body: |
+            Два контейнера:
+
+            - superset — образ lakehouse/superset:local, собирается
+              Dockerfile.superset ([BUILD](BUILD.md)); веб-интерфейс на 8088;
+            - superset-init — после готовности Superset создаёт админа
+              из SUPERSET_ADMIN_* и импортирует дашборд-бандл из
+              docker/etc/superset/dashboard/.
+
+            Подключение к ClickHouse — из бандла: перед импортом шаблон
+            databases/clickhouse-connect.tpl рендерится в YAML с кредами
+            CH из .env (тот же приём, что у Trino/ClickHouse/Hue,
+            см. [BUILD](BUILD.md)).
+        - cmd: cat
+          args: docker/build/Dockerfile.superset
+          title: Образ Superset
+        - cmd: cat
+          args: docker/scripts/superset-init.sh
+          title: superset-init.sh
+        - type: text
+          title: Дашборд-бандл
+          body: |
+            Бандл — стандартный YAML-экспорт Superset, положенный в
+            репозиторий: импорт воспроизводит дашборд на чистом стенде
+            без ручных действий в UI.
+
+            - metadata.yaml — дескриптор бандла (версия, timestamp);
+            - databases/ — подключение к ClickHouse (шаблон с кредами);
+            - datasets/CH/ — три датасета поверх представлений bi.*;
+            - charts/ — четыре чарта;
+            - dashboards/ — дашборд CDC_Pipeline_Health.
+
+            Импорт ремапит связи по uuid: у каждого датасета и чарта
+            в YAML свой стабильный uuid, ссылки чартов на датасеты
+            переживают переезд между средами. Численные id (имена файлов
+            вида v_pipeline_metrics_4.yaml, поля datasource_id) —
+            артефакты среды экспорта, импорт их пересчитывает.
+        - type: alert
+          alert: NOTE
+          body: |
+            Поле query_context в чартах — сохранённый снапшот конфигурации
+            со строкой JSON внутри, и в нём захардкожен datasource_id
+            из среды экспорта. Импорт его не трогает, поэтому в свежей базе
+            он указывает на несуществующий датасет. Это не ошибка конфига:
+            дашборд работает — UI строит запросы из form_data и связи
+            чарт→датасет, а не из сохранённого query_context. Руками поле
+            не править: смоук исполняет его как есть, подменяя только
+            datasource на актуальный id (см. ниже и [SMOKE_TEST](SMOKE_TEST.md)).
+        - cmd: cat
+          args: docker/etc/superset/dashboard/databases/clickhouse-connect.tpl
+          title: Шаблон подключения к ClickHouse
+        - type: text
+          title: Повторный импорт
+          body: |
+            Импорт идемпотентен: повторный запуск superset-init на живом
+            стенде перезатирает активы (overwrite) без дублей. Правка чарта
+            в YAML + повторный прогон init — рабочий цикл изменения дашборда:
+            руками в UI правки делать не нужно, источник истины — бандл
+            в репозитории.
+        - type: text
+          title: Smoke-проверка
+          body: |
+            Скрипт smoke-superset.sh проверяет пять ступеней
+            ([SMOKE_TEST](SMOKE_TEST.md)):
+
+            1. Superset отвечает (/health);
+            2. логин по API (JWT);
+            3. активы на месте: дашборд, четыре чарта по uuid, три датасета;
+            4. линк чарт → датасет: datasource_id каждого чарта указывает
+               на существующий датасет — ловит осиротевшие после импорта;
+            5. сохранённые query_context чартов исполняются через
+               Superset → ClickHouse: битый SQL, поломанные метрики или
+               мёртвый коннект валят прогон.
+
+            Шаг 5 отправляет query_context как есть, подменяя только
+            datasource: верхний объект {"id": N, "type": "table"}
+            и form_data.datasource = "N__table" — на актуальный id датасета
+            чарта. Так тестируется реальный конфиг чарта в актуальном
+            окружении, а не снапшот среды экспорта.
+
+
     - item: smoke_test
       render: 90
       file: SMOKE_TEST.md
       description: |
         Автоматический сквозной тест: развертывание стенда с нуля,
-        доступность сервисов, применение коннекторов через jikkou
-        и проверка SCD2-сценариев orders и payments на живом пайплайне.
+        доступность сервисов, применение коннекторов через jikkou,
+        проверка SCD2-сценариев orders и payments на живом пайплайне
+        и смоук BI-слоя Superset.
       content:
         - type: text
           title: Что проверяет smoke
           body: |
-            Четыре скрипта в docker/scripts/ выполняются по порядку:
+            Пять скриптов в docker/scripts/ выполняются по порядку:
             1. smoke-checks.sh — доступность сервисов: init-контейнеры
                завершились, все endpoints отвечают;
             2. smoke-apply-connectors.sh — коннекторы применяются через jikkou;
             3. smoke-e2e-orders.sh — сквозной сценарий orders:
                снапшот → INSERT → Kafka → MinIO → ClickHouse → UPDATE → DELETE;
             4. smoke-e2e-payments.sh — то же для payments плюс проверка
-               партиционности и водяных знаков.
+               партиционности и водяных знаков;
+            5. smoke-superset.sh — Superset жив, бандл импортирован,
+               конфиги чартов исполняются через ClickHouse.
 
             Checks идут до apply не случайно: на недоступных сервисах
             jikkou падал бы с невнятной ошибкой, checks дают понятную
@@ -1287,10 +1431,9 @@ project:
             Триггеры: push в main и ручной запуск (workflow_dispatch).
             Шаги: checkout → .env копируется из .env.example (значения только
             для smoke, не продовые) → docker compose down -v --remove-orphans
-            (стенд с нуля, включая тома) → docker compose up -d → четыре
-            скрипта по очереди. Таймаут job — 30 минут; при падении
-            выгружаются хвосты логов всех контейнеров (docker compose logs
-            --tail=100).
+            (стенд с нуля, включая тома) → docker compose up -d → пять скриптов по очереди.
+            Таймаут job — 30 минут; при падении выгружаются хвосты логов всех контейнеров 
+            (docker compose logs --tail=100).
         - cmd: cat
           args: docker/scripts/smoke-checks.sh
           title: Проверка стенда после старта
@@ -1299,7 +1442,7 @@ project:
           body: |
             Только доступность, без данных:
             1. Init-контейнеры (trino-config-init, hue-config-init,
-               clickhouse-config-init, minio-init) завершены с кодом 0;
+               clickhouse-config-init, minio-init, superset-init) завершены с кодом 0;
             2. Trino: /v1/info отвечает, SHOW CATALOGS содержит
                hive, iceberg, system (список переопределяется
                переменной EXPECTED_CATALOGS);
@@ -1351,6 +1494,8 @@ project:
             - DELETE: актуальные версии помечены is_deleted=1;
             - финальная сверка: число актуальных версий в CH равно
               числу строк в PG.
+            - Iceberg engine: создаётся lake.orders_parquet и читается
+              demo.orders_cdc напрямую из ClickHouse;
 
             Все ожидания — поллинг с шагом 5 секунд и таймаутом 5 минут.
 
@@ -1383,8 +1528,36 @@ project:
               (kafka_partition = user_id/100 - 1);
             - DELETE: все 8 версий помечены is_deleted=1;
             - водяные знаки: по каждой тронутой партиции watermark из
-              lake.watermarks догнал max(kafka_offset) версий этого прогона;
+              metric.watermarks догнал max(kafka_offset) версий этого прогона;
             - финальная сверка PG = CH, как в orders.
+            - Iceberg engine: создаётся lake.payments_parquet и читается
+              demo.payments_cdc напрямую из ClickHouse;
+        - cmd: cat
+          args: docker/scripts/smoke-superset.sh
+          title: Сценарий superset
+        - type: text
+          title: Сценарий superset
+          body: |
+            Запускается после e2e-сценариев: к этому моменту в ClickHouse
+            уже есть данные и представления, поэтому чарты обязаны отдавать
+            непустые результаты. Пять ступеней:
+
+            - Superset отвечает (/health);
+            - логин по API: JWT-токен, креды из SUPERSET_ADMIN_*;
+            - активы на месте: дашборд, четыре чарта (поиск по uuid —
+              числа id между средами не переносятся), три датасета;
+            - линк чарт → датасет: datasource_id каждого чарта входит
+              в множество существующих датасетов;
+            - исполнение конфигов: сохранённый query_context каждого чарта
+              уходит в POST /api/v1/chart/data с подменой datasource на
+              актуальный id ({"id": N, "type": "table"} и "N__table" в
+              form_data). Сохранённый query_context хранит id среды
+              экспорта — импорт их не ремапит, поэтому тест подменяет
+              так же, как это делает UI при открытии дашборда. Ответ
+              проверяется по result[0].status и rowcount.
+
+            HTTP-код проверяется явно: не-200 (включая 500 и 404) уходит
+            в FAIL с хвостом ошибок из docker logs superset.
         - cmd: cat
           args: docker/scripts/smoke-utils.sh
           title: Утилиты
@@ -1418,7 +1591,7 @@ project:
             (скрипты читают переменные из .env сами). e2e-скрипты можно
             гонять повторно на живом стенде без down -v — они нетто-нейтральны.
             Полный прогон с нуля: docker compose down -v --remove-orphans
-            && docker compose up -d, затем четыре скрипта.
+            && docker compose up -d, затем пять скриптов.
         - type: text
           title: Iceberg-путь (ручная проверка)
           body: |
@@ -1473,6 +1646,7 @@ project:
           rows:
             - ["connectors/", "[DEBEZIUM](DEBEZIUM.md)"]
             - ["docker/build/, docker/scripts/render.sh", "[BUILD](BUILD.md)"]
+            - ["docker/build/Dockerfile.superset, docker/scripts/superset-init.sh, docker/etc/superset/", "[SUPERSET_CONFIG](SUPERSET_CONFIG.md)"]
             - ["docker/compose.yaml", "[INFRASTRUCTURE](INFRASTRUCTURE.md)"]
             - ["docker/jikkou/", "[JIKKOU_CONFIG](JIKKOU_CONFIG.md)"]
             - ["docker/init/source/", "[SOURCE_CONFIG](SOURCE_CONFIG.md)"]

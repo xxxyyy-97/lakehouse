@@ -1,8 +1,8 @@
 path: ~/projects/lakehouse/docs/BUILD.md
 description:
-Сборка образов стенда: Dockerfile.connect (Kafka Connect с S3-плагином)
-и Dockerfile.render (база для init-контейнеров, рендер конфигов из шаблонов).
-render.sh — замена envsubst без установки gettext.
+Сборка образов стенда: Dockerfile.connect (Kafka Connect с S3-плагином),
+Dockerfile.render (база для init-контейнеров, рендер конфигов из шаблонов)
+и Dockerfile.superset (BI-слой). render.sh — замена envsubst без установки gettext.
 
 
 ----------
@@ -13,6 +13,7 @@ render.sh — замена envsubst без установки gettext.
 | --- | --- | --- | --- |
 | lakehouse/connect:local | build/Dockerfile.connect | при смене S3_VERSION, ICEBERG_VERSION или после docker compose build --no-cache | connect |
 | lakehouse/render:local | build/Dockerfile.render | редко: образ содержит только render.sh | hue-config-init, trino-config-init, clickhouse-config-init |
+| lakehouse/superset:local | build/Dockerfile.superset | при изменении Dockerfile.superset или docker compose build --no-cache | superset, superset-init |
 
 ## Базовый образ init-контейнеров
 

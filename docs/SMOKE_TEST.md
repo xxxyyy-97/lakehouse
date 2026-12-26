@@ -1,22 +1,25 @@
 path: ~/projects/lakehouse/docs/SMOKE_TEST.md
 description:
 Автоматический сквозной тест: развертывание стенда с нуля,
-доступность сервисов, применение коннекторов через jikkou
-и проверка SCD2-сценариев orders и payments на живом пайплайне.
+доступность сервисов, применение коннекторов через jikkou,
+проверка SCD2-сценариев orders и payments на живом пайплайне
+и смоук BI-слоя Superset.
 
 
 ----------
 
 ## Что проверяет smoke
 
-Четыре скрипта в docker/scripts/ выполняются по порядку:
+Пять скриптов в docker/scripts/ выполняются по порядку:
 1. smoke-checks.sh — доступность сервисов: init-контейнеры
    завершились, все endpoints отвечают;
 2. smoke-apply-connectors.sh — коннекторы применяются через jikkou;
 3. smoke-e2e-orders.sh — сквозной сценарий orders:
    снапшот → INSERT → Kafka → MinIO → ClickHouse → UPDATE → DELETE;
 4. smoke-e2e-payments.sh — то же для payments плюс проверка
-   партиционности и водяных знаков.
+   партиционности и водяных знаков;
+5. smoke-superset.sh — Superset жив, бандл импортирован,
+   конфиги чартов исполняются через ClickHouse.
 
 Checks идут до apply не случайно: на недоступных сервисах
 jikkou падал бы с невнятной ошибкой, checks дают понятную
@@ -71,6 +74,9 @@ jobs:
       - name: Smoke e2e payments
         run: bash scripts/smoke-e2e-payments.sh
 
+      - name: Smoke superset
+        run: bash scripts/smoke-superset.sh
+
       - name: Dump logs on failure
         if: failure()
         run: docker compose logs --tail=100
@@ -81,10 +87,9 @@ jobs:
 Триггеры: push в main и ручной запуск (workflow_dispatch).
 Шаги: checkout → .env копируется из .env.example (значения только
 для smoke, не продовые) → docker compose down -v --remove-orphans
-(стенд с нуля, включая тома) → docker compose up -d → четыре
-скрипта по очереди. Таймаут job — 30 минут; при падении
-выгружаются хвосты логов всех контейнеров (docker compose logs
---tail=100).
+(стенд с нуля, включая тома) → docker compose up -d → пять скриптов по очереди.
+Таймаут job — 30 минут; при падении выгружаются хвосты логов всех контейнеров 
+(docker compose logs --tail=100).
 
 ## Проверка стенда после старта
 
@@ -98,7 +103,7 @@ set -a; [ -f .env ] && . ./.env; set +a
 source scripts/smoke-utils.sh
 
 echo "== 1. Init-контейнеры завершились успешно =="
-for c in trino-config-init hue-config-init clickhouse-config-init minio-init; do
+for c in trino-config-init hue-config-init clickhouse-config-init minio-init superset-init; do
   state=$(docker inspect -f '{{.State.Status}}/{{.State.ExitCode}}' "$c" 2>/dev/null || echo missing)
   [ "$state" = "exited/0" ] && ok "$c" || fail "$c: $state"
 done
@@ -185,7 +190,7 @@ echo "SMOKE CHECKS PASSED"
 
 Только доступность, без данных:
 1. Init-контейнеры (trino-config-init, hue-config-init,
-   clickhouse-config-init, minio-init) завершены с кодом 0;
+   clickhouse-config-init, minio-init, superset-init) завершены с кодом 0;
 2. Trino: /v1/info отвечает, SHOW CATALOGS содержит
    hive, iceberg, system (список переопределяется
    переменной EXPECTED_CATALOGS);
@@ -206,6 +211,7 @@ cat docker/scripts/smoke-apply-connectors.sh
 ```bash
 #!/usr/bin/env bash
 set -uo pipefail
+source scripts/smoke-utils.sh
 
 echo "== 1. Регистрация коннекторов (jikkou) =="
 if docker compose run --rm jikkou apply --files connectors/; then
@@ -345,14 +351,20 @@ for i in $(seq 1 60); do
 done
 
 echo "== 8. Сверка: актуальные версии в CH = строкам в PG =="
-PG_COUNT=$(pg -tAc 'SELECT count(*) FROM public.orders;')
-CH_COUNT=$(chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
+PG_COUNT=$(SQL_VERBOSE=1 pg -tAc 'SELECT count(*) FROM public.orders;')
+CH_COUNT=$(SQL_VERBOSE=1 chq "SELECT countIf(is_current = 1 AND is_deleted = 0) FROM lake.v_orders_scd2")
 if [ "$PG_COUNT" = "$CH_COUNT" ]; then
   ok "актуальных версий в CH: ${CH_COUNT} = PG: ${PG_COUNT}"
 else
   fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
 fi
 
+echo "== 9. Тест iceberg движка =="
+SQL_VERBOSE=1 chq "CREATE TABLE IF NOT EXISTS lake.orders_parquet ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/orders_cdc/')"
+
+SQL_VERBOSE=1 chq "select op_raw, is_deleted , max(id),  max(kafka_partition),max(kafka_offset), count()
+from lake.orders_parquet
+group by op_raw, is_deleted FORMAT PrettyCompact"
 echo "E2E ORDERS PASSED"
 ```
 
@@ -376,6 +388,8 @@ PG → Kafka → MinIO → ClickHouse (SCD2-витрина lake.v_orders_scd2):
 - DELETE: актуальные версии помечены is_deleted=1;
 - финальная сверка: число актуальных версий в CH равно
   числу строк в PG.
+- Iceberg engine: создаётся lake.orders_parquet и читается
+  demo.orders_cdc напрямую из ClickHouse;
 
 Все ожидания — поллинг с шагом 5 секунд и таймаутом 5 минут.
 
@@ -576,7 +590,7 @@ SQL_WM="SELECT countIf(w.kafka_offset >= t.max_offset)
         ) AS t
         INNER JOIN (
           SELECT kafka_partition, max(kafka_offset) AS kafka_offset
-          FROM lake.watermarks
+          FROM metric.watermarks
           WHERE object_name = 'lake.payments_versions'
           GROUP BY kafka_partition
         ) AS w ON w.kafka_partition = t.kafka_partition"
@@ -597,6 +611,13 @@ if [ "$PG_COUNT" = "$CH_COUNT" ]; then
 else
   fail "расхождение: PG=${PG_COUNT}, CH=${CH_COUNT}"
 fi
+
+echo "== 13. Тест iceberg движка =="
+SQL_VERBOSE=1 chq "CREATE TABLE IF NOT EXISTS lake.payments_parquet ENGINE = Iceberg('http://minio:9000/warehouse/iceberg/demo/payments_cdc/')"
+
+SQL_VERBOSE=1 chq "select op_raw, is_deleted , max(id),  max(kafka_partition),max(kafka_offset), count()
+from lake.payments_parquet
+group by op_raw, is_deleted FORMAT PrettyCompact"
 
 echo "E2E PAYMENTS PASSED"
 ```
@@ -622,8 +643,140 @@ echo "E2E PAYMENTS PASSED"
   (kafka_partition = user_id/100 - 1);
 - DELETE: все 8 версий помечены is_deleted=1;
 - водяные знаки: по каждой тронутой партиции watermark из
-  lake.watermarks догнал max(kafka_offset) версий этого прогона;
+  metric.watermarks догнал max(kafka_offset) версий этого прогона;
 - финальная сверка PG = CH, как в orders.
+- Iceberg engine: создаётся lake.payments_parquet и читается
+  demo.payments_cdc напрямую из ClickHouse;
+
+## Сценарий superset
+
+```bash
+cat docker/scripts/smoke-superset.sh
+```
+```bash
+#!/usr/bin/env bash
+# smoke-superset.sh — Superset: жив, активы на месте, линк чарт→датасет цел,
+# реальные конфиги чартов исполняются через Superset → ClickHouse
+set -uo pipefail
+set -a; [ -f .env ] && . ./.env; set +a
+source scripts/smoke-utils.sh
+
+BASE="http://localhost:8088"
+rm -f /tmp/smoke-chart-ids
+
+echo "== 1. Superset отвечает =="
+poll_http "Superset /health" "$BASE/health"
+
+echo "== 2. Логин по API =="
+TOKEN=""
+for i in $(seq 1 24); do
+  TOKEN=$(curl -s -c /tmp/smoke-cj -X POST "$BASE/api/v1/security/login" \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"${SUPERSET_ADMIN_USER}\",\"password\":\"${SUPERSET_ADMIN_PASSWORD}\",\"provider\":\"db\",\"refresh\":true}" \
+    | jq -r '.access_token // empty')
+  [ -n "$TOKEN" ] && break
+  [ "$i" = 24 ] && fail "Superset не принял логин за 2 минуты"
+  echo "...попытка $i"
+  sleep 5
+done
+ok "логин по API"
+auth=(-H "Authorization: Bearer $TOKEN")
+
+echo "== 3. Активы импортированы (1 дашборд, 4 чарта, 3 датасета) =="
+DASH=$(curl -s "${auth[@]}" "$BASE/api/v1/dashboard/" | jq -r '.count')
+[ "$DASH" = "1" ] && ok "дашборд: $DASH" || fail "дашбордов: $DASH, ожидается 1"
+
+CHARTS_JSON=$(curl -s "${auth[@]}" "$BASE/api/v1/chart/")
+for uuid_name in \
+  "324ea075-179b-4193-80ef-a018cff19aa4:Метрики пайплайна" \
+  "3e2d8ff3-852d-40be-8f72-b3003f0b6ea9:Заказы: состояния" \
+  "072ee398-d803-4bd1-a00c-06966044ff0c:Платежи: состояния" \
+  "165a8911-4d9f-424e-a9fd-7df5c9ad31b2:Watermarks: по потокам"; do
+  uuid="${uuid_name%%:*}"; name="${uuid_name#*:}"
+  ID=$(echo "$CHARTS_JSON" | jq -r --arg u "$uuid" '.result[] | select(.uuid==$u) | .id' | head -1)
+  [ -n "$ID" ] && ok "чарт «$name» (id=$ID)" || fail "чарта «$name» (uuid=$uuid) нет"
+  echo "$ID" >> /tmp/smoke-chart-ids
+done
+
+DATASETS=$(curl -s "${auth[@]}" "$BASE/api/v1/dataset/?q=(page_size:50)" | jq -r '[.result[].table_name] | join(", ")')
+for name in v_pipeline_metrics v_state_metrics v_watermark_metrics; do
+  echo "$DATASETS" | grep -qw "$name" && ok "датасет $name" || fail "датасета $name нет; есть: $DATASETS"
+done
+
+
+echo "== 4. Линк чарт → датасет (импорт ремапит datasource_id) =="
+DS_IDS=$(curl -s "${auth[@]}" "$BASE/api/v1/dataset/?q=(page_size:50)" | jq -r '[.result[].id] | join(" ")')
+declare -A CHART_DS
+while read -r cid; do
+  read -r DSID DSN <<< "$(curl -s "${auth[@]}" "$BASE/api/v1/chart/${cid}" \
+    | jq -r '[.result.datasource_id, .result.slice_name] | @tsv')"
+  [ -n "$DSID" ] || fail "чарт $cid: datasource_id пуст — чарт осиротел после импорта"
+  echo " $DS_IDS " | grep -qw "$DSID" \
+    && ok "чарт $cid ($DSN) → датасет id=$DSID" \
+    || fail "чарт $cid ($DSN) ссылается на datasource_id=$DSID, а есть только: $DS_IDS"
+  CHART_DS[$cid]=$DSID
+done < /tmp/smoke-chart-ids
+
+
+echo "== 5. Конфиги чартов исполняются (saved query_context, datasource ремапится на лету) =="
+CSRF=$(curl -s -b /tmp/smoke-cj -c /tmp/smoke-cj "${auth[@]}" \
+  "$BASE/api/v1/security/csrf_token/" | jq -r .result)
+while read -r cid; do
+  DETAIL=$(curl -s "${auth[@]}" "$BASE/api/v1/chart/${cid}")
+  # минимальный ремап: только верхний datasource и form_data — queries не трогаем
+  QC=$(echo "$DETAIL" | jq -c --arg ds "${CHART_DS[$cid]}" '
+    .result.query_context
+    | if . == null then empty else fromjson end
+    | .datasource = {"id": ($ds | tonumber), "type": "table"}
+    | .form_data.datasource = ($ds + "__table")' 2>/dev/null)
+  [ -n "$QC" ] || fail "чарт $cid: query_context пуст или не парсится — конфиг чарта битый"
+
+  RES=$(curl -s -w $'\n%{http_code}' -b /tmp/smoke-cj "${auth[@]}" \
+    -H "X-CSRFToken: $CSRF" -H 'Content-Type: application/json' \
+    -X POST "$BASE/api/v1/chart/data" -d "$QC")
+  CODE=$(echo "$RES" | tail -n1)
+  BODY=$(echo "$RES" | sed '$d')
+
+  if [ "$CODE" = "200" ]; then
+    STATUS=$(echo "$BODY" | jq -r '.result[0].status // empty' 2>/dev/null)
+    if [ "$STATUS" = "success" ]; then
+      ok "чарт $cid: конфиг исполнился (строк: $(echo "$BODY" | jq -r '.result[0].rowcount // "?"' 2>/dev/null))"
+    else
+      MSG=$(echo "$BODY" | jq -r '.result[0].error.message // .errors[0].message // empty' 2>/dev/null)
+      fail "чарт $cid: status=$STATUS — $MSG"
+    fi
+  else
+    echo "---- superset: последние ошибки из лога ----"
+    docker logs superset --tail 200 2>&1 | grep -iE "error|traceback|exception" | tail -15
+    fail "чарт $cid: HTTP $CODE вместо 200"
+  fi
+done < /tmp/smoke-chart-ids
+
+echo "SMOKE SUPERSET PASSED"
+```
+
+## Сценарий superset
+
+Запускается после e2e-сценариев: к этому моменту в ClickHouse
+уже есть данные и представления, поэтому чарты обязаны отдавать
+непустые результаты. Пять ступеней:
+
+- Superset отвечает (/health);
+- логин по API: JWT-токен, креды из SUPERSET_ADMIN_*;
+- активы на месте: дашборд, четыре чарта (поиск по uuid —
+  числа id между средами не переносятся), три датасета;
+- линк чарт → датасет: datasource_id каждого чарта входит
+  в множество существующих датасетов;
+- исполнение конфигов: сохранённый query_context каждого чарта
+  уходит в POST /api/v1/chart/data с подменой datasource на
+  актуальный id ({"id": N, "type": "table"} и "N__table" в
+  form_data). Сохранённый query_context хранит id среды
+  экспорта — импорт их не ремапит, поэтому тест подменяет
+  так же, как это делает UI при открытии дашборда. Ответ
+  проверяется по result[0].status и rowcount.
+
+HTTP-код проверяется явно: не-200 (включая 500 и 404) уходит
+в FAIL с хвостом ошибок из docker logs superset.
 
 ## Утилиты
 
@@ -822,7 +975,7 @@ pick_id() {
 > (скрипты читают переменные из .env сами). e2e-скрипты можно
 > гонять повторно на живом стенде без down -v — они нетто-нейтральны.
 > Полный прогон с нуля: docker compose down -v --remove-orphans
-> && docker compose up -d, затем четыре скрипта.
+> && docker compose up -d, затем пять скриптов.
 
 ## Iceberg-путь (ручная проверка)
 

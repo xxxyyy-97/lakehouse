@@ -49,6 +49,7 @@ iceberg-db:5432). Наружу торчат только UI и клиенты:
 | trino | trinodb/trino:latest | 8080 | Trino | [TRINO_CONFIG](TRINO_CONFIG.md) |
 | hue | gethue/hue:latest | 8888 | Hue | [HUE_CONFIG](HUE_CONFIG.md) |
 | clickhouse | clickhouse/clickhouse-server:25.8 | 8123,9002 | ClickHouse | [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md) |
+| superset | lakehouse/superset:local | 8088 | BI-дашборды поверх ClickHouse | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | jikkou | streamthoughts/jikkou:latest | нет (tools profile) | GitOps-управление коннекторами | [JIKKOU_CONFIG](JIKKOU_CONFIG.md) |
 
 ## Init-контейнеры (запускаются один раз)
@@ -61,6 +62,7 @@ iceberg-db:5432). Наружу торчат только UI и клиенты:
 | hue-config-init | рендеринг hue.ini.tpl (render.sh) | [HUE_CONFIG](HUE_CONFIG.md), [BUILD](BUILD.md) |
 | trino-init | создание схемы iceberg и демо-таблицы orders | [TRINO_CONFIG](TRINO_CONFIG.md) |
 | hue-user-init | создание суперпользователя Hue | [HUE_CONFIG](HUE_CONFIG.md) |
+| superset-init | создание админа Superset и импорт дашборд-бандла | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | iceberg-db init | 01-iceberg-jdbc.sql, 02-hue-db | [ICEBERG_CONFIG](ICEBERG_CONFIG.md) |
 | source init | роль debezium, таблицы orders/payments, grants | [SOURCE_CONFIG](SOURCE_CONFIG.md) |
 
@@ -103,6 +105,15 @@ KAFKA_CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk
 
 # for change run: openssl rand -hex 32
 HUE_SECRET_KEY=change-me-0123456789abcdef0123456789
+
+# openssl rand -base64 42
+SUPERSET_SECRET_KEY=nw62Wud/ByzOvhchAsSN0ECrc7uBpN9qXkA34JUIeFPpIoznxnzwQ602
+
+SUPERSET_ADMIN_USER=admin
+SUPERSET_ADMIN_PASSWORD=admin12345
+SUPERSET_ADMIN_FIRST_NAME=firstname
+SUPERSET_ADMIN_LAST_NAME=lastname
+SUPERSET_ADMIN_EMAIL=email@example.com
 ```
 
 ## Переменные окружения
@@ -116,8 +127,9 @@ HUE_SECRET_KEY=change-me-0123456789abcdef0123456789
 | HUE_DB_USER / HUE_DB_PASSWORD / HUE_DB_NAME | iceberg-db, hue | роль и база метаданных Hue ([HUE_CONFIG](HUE_CONFIG.md)) |
 | HUE_SECRET_KEY | hue | ключ сессий в hue.ini ([HUE_CONFIG](HUE_CONFIG.md)) |
 | HUE_ADMIN_USER / HUE_ADMIN_PASSWORD / HUE_ADMIN_EMAIL | hue-user-init | суперпользователь Hue ([HUE_CONFIG](HUE_CONFIG.md)) |
-| CLICKHOUSE_USER / CLICKHOUSE_PASSWORD | clickhouse, ch-query, smoke-* | креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)) |
-| EXPECTED_CATALOGS | smoke-checks | ожидаемый список каталогов Trino; по умолчанию hive,iceberg,system ([SMOKE_TEST](SMOKE_TEST.md)) |
+| CLICKHOUSE_USER / CLICKHOUSE_PASSWORD | clickhouse, ch-query, smoke-*, superset | креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)) |
+| SUPERSET_ADMIN_USER / SUPERSET_ADMIN_PASSWORD | superset-init, smoke-superset | админ Superset: создание при init и логин по API ([SUPERSET_CONFIG](SUPERSET_CONFIG.md), [SMOKE_TEST](SMOKE_TEST.md)) |
+| SUPERSET_SECRET_KEY | superset | ключ сессий Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md)) |
 
 Значения в .env.example рабочие: CI стартует стенд на них без
 правок (см. [SMOKE_TEST](SMOKE_TEST.md)) — годятся для локального
