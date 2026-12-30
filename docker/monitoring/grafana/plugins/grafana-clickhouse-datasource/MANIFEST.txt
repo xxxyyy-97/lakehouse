@@ -1,0 +1,51 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+{
+  "manifestVersion": "2.0.0",
+  "signatureType": "grafana",
+  "signedByOrg": "grafana",
+  "signedByOrgName": "Grafana Labs",
+  "plugin": "grafana-clickhouse-datasource",
+  "version": "4.26.0",
+  "time": 1797566304242,
+  "keyId": "7e4d0c6a708866e7",
+  "files": {
+    "plugin.json": "090e39cb9c1b2f563a047b8009b0a48aef904451e0180d8586f3811f6c1395be",
+    "img/logo.svg": "838199055d86584ff105e5e91013203a6acb7d3f2061ae27678786125ab11f09",
+    "README.md": "d4e3dbe61f39504d4592173f92f3cf7a2dd4a52ddaa5824d8fbb68ef177b4fbe",
+    "gpx_clickhouse_darwin_amd64": "ffabdba9a9051cec723775dc7959720a14f9dc4a0ae7d2ed08738b06014cbdc8",
+    "schema/v0alpha1/settings.examples.json": "0dda5af2c4204ab50b420dc75a7d8886ce28ee2d3d9e04a505db115291e1a3a7",
+    "schema/v0alpha1/settings.json": "648b684cbcabd0c783cc3351c615585bfb146c2eb659d475605e61afe6864de1",
+    "schema/v0alpha1.json": "7346dea4c65109f40785ef4f7ea89dd56b8d223ae591fb729a2513329681c317",
+    "schema/dsconfig.json": "93a9b2bd9b6c64604022e47cf4222b8c0d763be48c38d3832ad3e6bb213cbe75",
+    "gpx_clickhouse_darwin_arm64": "b8cc6020353be9c4c466d4b81863cedf6f55ef2ac18d0a658e41986966f27a15",
+    "gpx_clickhouse_linux_arm64": "c13a7259e8e5378a5cb7e58dd31b20177004bc8ae9c3245d6601876f9799cf24",
+    "gpx_clickhouse_linux_amd64": "95092d2acc5c44db4fd44f923069966e11a0e5ffde28bfcfefaffe0e092603d9",
+    "gpx_clickhouse_windows_amd64.exe": "e798dee1dadfa88eeb2d67a0c0a4f86e4caafd9e92e83b43d2495058d8b96980",
+    "LICENSE": "cdd15e614b50e88443fe574ad56bde5ba697d958a45376431638eea816e3bfc3",
+    "CHANGELOG.md": "5376a187dc9cb851ce32b93bf44ac0ff64ba957783014b2768e3cca0557c8ddc",
+    "dashboards/cluster-analysis.json": "8a680a1a3bd351f7b69d57f014362462d00aa4e14f1d10a27807ee0185d62dd4",
+    "dashboards/otel-logs-explorer-json.json": "0d05bb7c2b8c3881ebdd5534b1b453d0ab9f8e6c9289b5b9da720b5b9a3c1012",
+    "dashboards/otel-logs-explorer.json": "4e7ac9deeac15dae6d2284e246f8cddb6048454725d6561c082f60afd2a4729c",
+    "dashboards/query-analysis.json": "dc89ba75a5ee08319d2612489660bc170601cbaad4053a0c7a54ba1d7ba40469",
+    "dashboards/otel-service-dashboard.json": "d588975f756ad35e560cde7574e64ef4d2f4a6f81196daa6608c1febf8c4e589",
+    "dashboards/otel-traces-explorer.json": "c7873c51f087afa1bc7e17d2ffe4154fb16bcc68b2fa487e5496279155f8c71f",
+    "dashboards/system-dashboards.json": "017881431af913d3c8f776b4dab51e8a153745b016a964bb1ec3c99f52704af4",
+    "dashboards/data-analysis.json": "21b7309f1fe23cc59af3c254d44c2cfcc4cfdbb194a494c50fd8be2f3f4dfabd",
+    "module.js.map": "6a937f73571291decb4b894934a03c33042f276e7e00f5c7e372ddb1bf5f718c",
+    "go_plugin_build_manifest": "d1f60c142aa37ef5a9d75d27feedbbff18ca423cffbe8fbe088578e50b10ede1",
+    "module.js": "e7e7cafa87f53e8b706123b92e7363e3a82fac7c0df5b9dc4625e506771f7684",
+    "gpx_clickhouse_linux_arm": "3cc1ffa3856a6998301b140517574e32624e2ab39a340edbea32eb3d910e303b"
+  }
+}
+-----BEGIN PGP SIGNATURE-----
+
+wsA+BAETCgBtBYJrJK9gCRB+TQxqcIhm50UUAAAAAAAcACBzYWx0QG5vdGF0
+aW9ucy5vcGVucGdwanMub3JnmRd5aUHdxj9oig+fCxRhHebdJwaRgOhOZ5AJ
+YWG8VmAWIQTzOyW2kQdOhGNlcPN+TQxqcIhm5wAAU14CCQGxyQkfb33Awo8w
+7F9qQbjXTNTZCbh9LqHI3EHqFyPfZp7db+TXbwT6fbceuIcHqaWg4L4BCabv
+46Uv91dmYEQ37wIHX4L2Ay/uni2S0qQHI3XQoHVp7YyzmutEagw/Bkz5uYxo
+h/Efq1kQWQAGE2/ahwE9OX1XVRoxTN+65W1AFA6NTOk=
+=Bxeq
+-----END PGP SIGNATURE-----
