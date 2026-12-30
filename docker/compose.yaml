@@ -375,6 +375,119 @@ services:
       timeout: 5s
       retries: 10
 
+  # Хранилище метрик: принимает серии от vmagent по remote-write (API
+  # /api/v1/write, совместим с Prometheus remote write) и держит их 30 дней.
+  # Grafana ходит сюда напрямую как в Prometheus-датасource (то же API).
+  # Замена Prometheus: тот же PromQL, меньше памяти и диска.
+  victoria-metrics:
+    image: victoriametrics/victoria-metrics:latest # пинь стабильную версию при коммите
+    container_name: victoria-metrics
+    command:
+      [
+        "-storageDataPath=/data",
+        "-retentionPeriod=30d",
+        "-httpListenAddr=:8428",
+      ]
+    ports:
+      - "8428:8428"
+    volumes:
+      - vm-data:/data
+
+  # Метрики контейнеров: CPU, RAM, сеть и диски по каждому контейнеру +
+  # статус контейнера (up/down), счётчик рестартов. Читает данные Docker
+  # с хоста через bind-маунты (rootfs, sys, docker.sock через /var/run).
+  # privileged и /dev/kmsg — доступ к cgroup-статистике ядра.
+  # Экпортирует всё на :8080/metrics, vmagent его опрашивает.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    container_name: cadvisor
+    privileged: true
+    cgroup: host
+    devices: ["/dev/kmsg"]
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+
+  # Сборщик метрик (scrape): опрашивает endpoints по конфигу scrape.yml
+  # (cadvisor, victoria-metrics, позже — kafka/postgres/clickhouse exporters)
+  # и шлёт собранное в VictoriaMetrics по remote write. Порты наружу
+  # не нужен — только исходящие HTTP.
+  vmagent:
+    image: victoriametrics/vmagent:latest
+    container_name: vmagent
+    ports:
+      - "8429:8429"
+    command:
+      - "-promscrape.config=/etc/vmagent/scrape.yml"
+      - "-remoteWrite.url=http://victoria-metrics:8428/api/v1/write"
+    volumes:
+      - ./monitoring/vmagent.yml:/etc/vmagent/scrape.yml:ro
+    depends_on:
+      - victoria-metrics
+      - cadvisor
+
+  # Хранилище логов: собирает docker-логи от Alloy, индексирует по лейблам
+  # (container, compose service), хранит 7 дней. Запросы — LogQL
+  # (например {container="connect"} |= "ERROR") из Grafana Explore и
+  # Grafana Alerting (алерт на паттерн в логах).
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    command:
+      - "-config.file=/etc/loki/loki.yml"
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+
+  # Агент сбора логов: находит контейнеры через docker.sock, читает их
+  # json-логи из /var/lib/docker/containers, навешивает лейбл container
+  # и шлёт в Loki. Замена deprecated Promtail. Конвейер описан в config.alloy.
+  alloy:
+    image: grafana/alloy:latest
+    container_name: alloy
+    command: ["run", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    depends_on:
+      - loki
+
+  # UI всего мониторинга:
+  # -  дашборды по метрикам (VictoriaMetrics),
+  # - поиск по логам (Loki),
+  # - доменные панели по пайплайну (ClickHouse напрямую через
+  #   плагин grafana-clickhouse-datasource — представления bi.v_*_metrics).
+  # - настройка алертов (Grafana Alerting).
+  # provisioning подмонтирован: datasources создаются автоматически
+  # при старте без ручных действий в UI.
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD}
+      # - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource  # смотри ./monitoring/grafana/plugins/README.md
+      - GF_PATH_PROVISIONING=/etc/grafana/provisioning
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/plugins:/var/lib/grafana/plugins
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - victoria-metrics
+      - loki
+
 volumes:
   source-data:
   kafka-data:
@@ -387,3 +500,6 @@ volumes:
   clickhouse-config-runtime:
   superset_meta:
   superset_home:
+  vm-data:
+  loki-data:
+  grafana-data:

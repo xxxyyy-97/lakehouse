@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  # CPU/RAM/сеть per-container, состояние контейнеров
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # самопроверка VictoriaMetrics
+  - job_name: victoria-metrics
+    static_configs:
+      - targets: ["victoria-metrics:8428"]
+
+  # самопроверка vmagent
+  - job_name: vmagent
+    static_configs:
+      - targets: ["localhost:8429"]
