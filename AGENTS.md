@@ -29,6 +29,7 @@ uv run docs-gen --config docs/docs.yml
 - `docker/build/Dockerfile.render` — сборка образа-шаблонизатора (render)
 - `docker/build/Dockerfile.superset` — сборка образа Superset с драйвером ClickHouse (см. [docs/SUPERSET_CONFIG.md](docs/SUPERSET_CONFIG.md))
 - `docker/jikkou/` — конфигурация jikkou (contexts.json + application.conf)
+- `docker/monitoring/` — конфиги стека наблюдаемости: vmagent.yml, loki.yml, alloy/config.alloy, grafana/provisioning/
 - `docs/*.md` - автоматически сгенерированная документация с помощью [docs-gen](https://github.com/xxxyyy-97/docs-gen) на основе манифеста `docs/docs.yml`
 
 ### init vs scripts
@@ -95,8 +96,8 @@ uv run docs-gen --config docs/docs.yml
   уезжают следующим циклом.
 - Iceberg sink: tasksMax = числу партиций топика (orders 1, payments 4).
 
-### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh, smoke-superset.sh)
-- Порядок: checks → apply → e2e → superset. checks проверяет ТОЛЬКО доступность
+### Smoke (scripts/smoke-checks.sh, smoke-apply-connectors.sh, smoke-e2e-orders.sh, smoke-e2e-payments.sh, smoke-superset.sh, smoke-monitoring.sh)
+- Порядок: checks → apply → e2e → superset -> monitoring. checks проверяет ТОЛЬКО доступность
   сервисов — данных в CH ещё нет, коннекторы не применены. Не добавляй
   в checks ожидание снапшота/данных.
 - Предусловие снапшота (min(kafka_offset)=0) проверяется в e2e-orders,
@@ -106,6 +107,18 @@ uv run docs-gen --config docs/docs.yml
   ClickHouse. Ручная проверка — только для того, что автоматика не покрывает:
   регламент в [docs/SMOKE_TEST.md] (статусы тасок, раскладка групп,
   партиционирование, независимость групп).
+
+### Monitoring
+- Grafana provisioning: datasource'ы и дашборды только из файлов в `docker/monitoring/grafana/`.
+  `editable: false` — правки через UI молча теряются при рестарте. Изменяй JSON/YAML в репозитории.
+- Loki API: `since` требует суффикс длительности (`300s`, `5m`). Без суффикса — HTTP 400,
+  легко спутать с «нет логов». Всегда проверяй `.status == "success"` в ответе.
+- cAdvisor: имя контейнера для фильтрации — лейбл `container_label_com_docker_compose_service`,
+  а НЕ `container_name`. Хэш-лейблы (id, image sha256) меняются при каждой пересборке.
+- vmagent scrape-конфиг: при добавлении нового job_name обнови ожидание в smoke-monitoring.sh
+  (шаг 2 проверяет точное число таргетов up).
+- Alloy: discovery.docker опрашивает unix-сокет каждые 5s. Если логи не появляются в Loki,
+  проверь права на docker.sock и наличие лейбла container после relabel.
 
 ### Обёртки pg/chq и печать SQL (scripts/smoke-utils.sh)
 - SQL печатается в stderr (echo >&2): stdout перехватывается $(pg ...) —

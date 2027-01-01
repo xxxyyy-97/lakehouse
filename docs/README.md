@@ -18,6 +18,7 @@ Trino / ClickHouse), плюс BI-слой поверх ClickHouse (Superset).
 ### Порядок чтения для нового читателя:
 - [INFRASTRUCTURE](./INFRASTRUCTURE.md) — обзор стенда и состав сервисов;
 - [BUILD](./BUILD.md) — сборка образов;
+- [MONITORING][./MONITORING.md] — стек наблюдаемости (метрики, логи, дашборды);
 - [SMOKE_TEST](./SMOKE_TEST.md) — как поднять стенд и убедиться, что он работает.
 Остальные документы — детализация по каждому компоненту, читать можно в любом порядке.
 
@@ -35,9 +36,10 @@ Trino / ClickHouse), плюс BI-слой поверх ClickHouse (Superset).
 | [TRINO_CONFIG.md](./TRINO_CONFIG.md) | Конфигурация и инициализация Trino: рендер каталогов (hive с file-metastore на MinIO и iceberg с ... |
 | [HUE_CONFIG.md](./HUE_CONFIG.md) | Конфигурация и инициализация Hue: рендер hue.ini (БД на iceberg-db, интерпретатор Trino) и создан... |
 | [ICEBERG_CONFIG.md](./ICEBERG_CONFIG.md) | iceberg-db (PostgreSQL): хранилище метаданных — таблицы JDBC-каталога Iceberg для Trino и Iceberg... |
+| [MONITORING.md](./MONITORING.md) | Слой мониторинга стенда: cAdvisor → vmagent → VictoriaMetrics (метрики), Alloy → Loki (логи), Gra... |
 | [SUPERSET_CONFIG.md](./SUPERSET_CONFIG.md) | Superset как BI-слой над ClickHouse: сборка образа (Dockerfile.superset), init-контейнер superset... |
-| [SMOKE_TEST.md](./SMOKE_TEST.md) | Автоматический сквозной тест: развертывание стенда с нуля, доступность сервисов, применение конне... |
+| [SMOKE_TEST.md](./SMOKE_TEST.md) | Автоматический сквозной тест: развертывание стенда с нуля, доступность сервисов, проверка стека м... |
 | [PROJECT_TREE.md](./PROJECT_TREE.md) | Снимок структуры проекта lakehouse (tree -a -I '.git|.env|deprecated') с картой: какой документ о... |
 
 ---
-*Последняя генерация: 2026-12-26 15:48*
+*Последняя генерация: 2027-01-01 21:40*

@@ -51,6 +51,12 @@ iceberg-db:5432). Наружу торчат только UI и клиенты:
 | clickhouse | clickhouse/clickhouse-server:25.8 | 8123,9002 | ClickHouse | [CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md) |
 | superset | lakehouse/superset:local | 8088 | BI-дашборды поверх ClickHouse | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | jikkou | streamthoughts/jikkou:latest | нет (tools profile) | GitOps-управление коннекторами | [JIKKOU_CONFIG](JIKKOU_CONFIG.md) |
+| victoria-metrics | victoriametrics/victoria-metrics | 8428 | TSDB метрик | [MONITORING](MONITORING.md) |
+| vmagent | victoriametrics/vmagent | 8429 | Скрейп метрик → VM | [MONITORING](MONITORING.md) |
+| loki | grafana/loki | 3100 | Хранилище логов | [MONITORING](MONITORING.md) |
+| cadvisor | gcr.io/cadvisor/cadvisor | 8081 | Метрики контейнеров | [MONITORING](MONITORING.md) |
+| alloy | grafana/alloy | — | Сбор логов → Loki | [MONITORING](MONITORING.md) |
+| grafana | grafana/grafana | 3000 | Дашборды и UI | [MONITORING](MONITORING.md) |
 
 ## Init-контейнеры (запускаются один раз)
 
@@ -114,6 +120,9 @@ SUPERSET_ADMIN_PASSWORD=admin12345
 SUPERSET_ADMIN_FIRST_NAME=firstname
 SUPERSET_ADMIN_LAST_NAME=lastname
 SUPERSET_ADMIN_EMAIL=email@example.com
+
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=admin12345
 ```
 
 ## Переменные окружения
@@ -130,6 +139,7 @@ SUPERSET_ADMIN_EMAIL=email@example.com
 | CLICKHOUSE_USER / CLICKHOUSE_PASSWORD | clickhouse, ch-query, smoke-*, superset | креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)) |
 | SUPERSET_ADMIN_USER / SUPERSET_ADMIN_PASSWORD | superset-init, smoke-superset | админ Superset: создание при init и логин по API ([SUPERSET_CONFIG](SUPERSET_CONFIG.md), [SMOKE_TEST](SMOKE_TEST.md)) |
 | SUPERSET_SECRET_KEY | superset | ключ сессий Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md)) |
+| GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD | grafana, smoke-monitoring | Админ Grafana: provisioning datasource'ов и проверка в smoke-тесте |
 
 Значения в .env.example рабочие: CI стартует стенд на них без
 правок (см. [SMOKE_TEST](SMOKE_TEST.md)) — годятся для локального

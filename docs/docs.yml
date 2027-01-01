@@ -15,6 +15,7 @@ project:
       ### Порядок чтения для нового читателя:
       - [INFRASTRUCTURE](./INFRASTRUCTURE.md) — обзор стенда и состав сервисов;
       - [BUILD](./BUILD.md) — сборка образов;
+      - [MONITORING][./MONITORING.md] — стек наблюдаемости (метрики, логи, дашборды);
       - [SMOKE_TEST](./SMOKE_TEST.md) — как поднять стенд и убедиться, что он работает.
       Остальные документы — детализация по каждому компоненту, читать можно в любом порядке.
     warning: |
@@ -76,6 +77,12 @@ project:
             - ["clickhouse", "clickhouse/clickhouse-server:25.8", "8123,9002", "ClickHouse", "[CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md)"]
             - ["superset", "lakehouse/superset:local", "8088", "BI-дашборды поверх ClickHouse", "[SUPERSET_CONFIG](SUPERSET_CONFIG.md)"]
             - ["jikkou", "streamthoughts/jikkou:latest", "нет (tools profile)", "GitOps-управление коннекторами", "[JIKKOU_CONFIG](JIKKOU_CONFIG.md)"]
+            - ["victoria-metrics", "victoriametrics/victoria-metrics", "8428", "TSDB метрик", "[MONITORING](MONITORING.md)"]
+            - ["vmagent", "victoriametrics/vmagent", "8429", "Скрейп метрик → VM", "[MONITORING](MONITORING.md)"]
+            - ["loki", "grafana/loki", "3100", "Хранилище логов", "[MONITORING](MONITORING.md)"]
+            - ["cadvisor", "gcr.io/cadvisor/cadvisor", "8081", "Метрики контейнеров", "[MONITORING](MONITORING.md)"]
+            - ["alloy", "grafana/alloy", "—", "Сбор логов → Loki", "[MONITORING](MONITORING.md)"]
+            - ["grafana", "grafana/grafana", "3000", "Дашборды и UI", "[MONITORING](MONITORING.md)"]
         - type: table
           title: Init-контейнеры (запускаются один раз)
           headers: ["Сервис", "Что делает", "Документ"]
@@ -106,6 +113,7 @@ project:
             - ["CLICKHOUSE_USER / CLICKHOUSE_PASSWORD", "clickhouse, ch-query, smoke-*, superset", "креды ClickHouse ([CLICKHOUSE_CONFIG](CLICKHOUSE_CONFIG.md))"]
             - ["SUPERSET_ADMIN_USER / SUPERSET_ADMIN_PASSWORD", "superset-init, smoke-superset", "админ Superset: создание при init и логин по API ([SUPERSET_CONFIG](SUPERSET_CONFIG.md), [SMOKE_TEST](SMOKE_TEST.md))"]
             - ["SUPERSET_SECRET_KEY", "superset", "ключ сессий Superset ([SUPERSET_CONFIG](SUPERSET_CONFIG.md))"]
+            - ["GRAFANA_ADMIN_USER / GRAFANA_ADMIN_PASSWORD", "grafana, smoke-monitoring", "Админ Grafana: provisioning datasource'ов и проверка в smoke-тесте"]
         - type: text
           body: |
             Значения в .env.example рабочие: CI стартует стенд на них без
@@ -1288,6 +1296,125 @@ project:
             Переменные TRINO_POSTGRES_* пробрасываются и в контейнер
             connect: JDBC-каталог Iceberg sink'ов подключается к
             iceberg-db с теми же кредами (см. [DEBEZIUM](DEBEZIUM.md)).
+    
+    - item: monitoring
+      render: 87
+      file: MONITORING.md
+      description: |
+        Слой мониторинга стенда: cAdvisor → vmagent → VictoriaMetrics (метрики),
+        Alloy → Loki (логи), Grafana с provisioning источников и дашборда.
+        Smoke-сценарий smoke-monitoring.sh проверяет не только доступность
+        сервисов, но и то, что данные реально текут: метрики дошли до VM,
+        логи дошли до Loki, provisioning Grafana отработал.
+      content:
+        - type: text
+          title: Архитектура
+          body: |
+            Два независимых канала данных и слой визуализации:
+            - метрики: cAdvisor (CPU/RAM/сеть per-container, 8080 внутри сети)
+              → vmagent (скрейп каждые 15s) → VictoriaMetrics (8428);
+            - логи: Alloy (discovery.docker по unix-сокету, refresh 5s) → Loki (3100).
+            Grafana (3000) читает оба канала: provisioning из
+            docker/monitoring/grafana/ поднимает datasource'ы, папку Lakehouse
+            и дашборд — правки в UI не источник истины, файлы в репозитории есть
+            (тот же принцип, что у дашборд-бандла Superset,
+            [SUPERSET_CONFIG](SUPERSET_CONFIG.md)).
+
+            Проверка, что «данные текут», а не только «порты отвечают»:
+            [SMOKE_TEST](SMOKE_TEST.md) — шаг Smoke monitoring в CI.
+        - type: table
+          title: Сервисы мониторинга
+          headers: ["Сервис", "Образ", "Порт на хосте", "Роль"]
+          rows:
+            - ["victoria-metrics", "victoriametrics/victoria-metrics", "8428", "TSDB метрик: /health, /api/v1/query"]
+            - ["vmagent", "victoriametrics/vmagent", "8429", "скрейп метрик и push в VM; /health для самопроверки"]
+            - ["loki", "grafana/loki", "3100", "логи: /ready, /loki/api/v1/push и query_range"]
+            - ["cadvisor", "gcr.io/cadvisor/cadvisor", "8081 (внутри 8080)", "метрики контейнеров по /metrics"]
+            - ["alloy", "grafana/alloy", "—", "сбор логов всех контейнеров через docker.sock → Loki"]
+            - ["grafana", "grafana/grafana", "3000", "UI и дашборды; /api/health для smoke"]
+        - cmd: cat
+          args: docker/monitoring/vmagent.yml
+          title: vmagent.yml — скрейп-конфиг
+        - type: text
+          body: |
+            Три таргета: cadvisor (показатели контейнеров), victoria-metrics и
+            vmagent (самопроверка). Шаг 2 smoke-monitoring требует up у всех
+            трёх — число таргетов при добавлении job_name нужно править заодно
+            со скриптом.
+        - cmd: cat
+          args: docker/monitoring/loki.yml
+          title: loki.yml — single-node конфиг
+        - type: text
+          body: |
+            Одна нода без auth, хранилище filesystem, replication_factor: 1,
+            ring в inmemory, retention 168h. Для dev-стенда этого достаточно;
+            при росте объёмов retention — первая ручка.
+        - cmd: cat
+          args: docker/monitoring/alloy/config.alloy
+          title: config.alloy — сбор логов
+        - type: text
+          body: |
+            discovery.docker опрашивает docker.sock каждые 5 секунд, relabel
+            снимает имя контейнера в лейбл container (regex обрезает слэш).
+            В Loki у строк присутствуют лейблы container и service_name —
+            селекторы вида {container="grafana"} удобнее, чем поиск по тексту.
+        - cmd: cat
+          args: docker/monitoring/grafana/provisioning/datasources/datasources.yml
+          title: datasources.yml
+        - type: text
+          body: |
+            VictoriaMetrics (тип prometheus, isDefault) и Loki. Оба
+            editable: false — datasource только из provisioning. Блок
+            ClickHouse закомментирован: плагин grafana-clickhouse-datasource
+            не используется, BI-слой живёт в Superset.
+        - cmd: cat
+          args: docker/monitoring/grafana/provisioning/dashboards/dashboards.yaml
+          title: dashboards.yaml — провайдер дашбордов
+        - type: text
+          title: Дашборд lakehouse.json
+          body: |
+            Экспорт Grafana v2 (dashboard.grafana.app/v2), монтируется в
+            /var/lib/grafana/dashboards. Панели:
+        - type: table
+          title: Панели дашборда
+          headers: ["Панель", "Источник", "Запрос"]
+          rows:
+            - ["CPU по контейнерам", "VictoriaMetrics", "rate по container_cpu_usage_seconds_total, sum by (name)"]
+            - ["Память контейнеров", "VictoriaMetrics", "sum by (name) (container_memory_usage_bytes{name!=\"\"})"]
+            - ["Приём сети по контейнерам", "VictoriaMetrics", "sum by (name) (rate(container_network_receive_bytes_total{name!=\"\"}[$__rate_interval]))"]
+            - ["Живость контейнеров", "VictoriaMetrics", "sum by (name) ((time() - container_last_seen{name!=\"\"} > 60) or (container_last_seen{name!=\"\"} * 0))"]
+            - ["Ошибки в логах", "Loki", "sum by (container) (rate({container=~\".+\"} |= \"error\" [$__auto]))"]
+        - cmd: cat
+          args: docker/scripts/smoke-monitoring.sh
+          title: smoke-monitoring.sh
+        - type: text
+          title: Что проверяет smoke-monitoring
+          body: |
+            Пять шагов, каждый — с поллингом (12 попыток по 5 секунд, шаги 2–4):
+            1. HTTP-порты: VM /health, vmagent /health, Loki /ready,
+               cAdvisor /metrics, Grafana /api/health + docker inspect alloy;
+            2. таргеты vmagent дошли до VM: query up возвращает все три таргета = 1;
+            3. метрики контейнеров реально текут: count(container_memory_usage_bytes{image!=""})
+               больше нуля + topk(3) с именами сервисов;
+            4. логи дошли до Loki: query_range {container=~".+"} за окно 300s
+               возвращает строки, ответ проверяется на status == "success";
+            5. provisioning Grafana: datasource'ы VictoriaMetrics и Loki,
+               папка Lakehouse, хотя бы один дашборд.
+        - type: alert
+          alert: WARNING
+          body: |
+            Грабли, проверенные на этом стеке:
+            - Loki API требует duration со суффиксом: since=300 вернёт
+              HTTP 400 (could not parse 'since'), since=300s — работает.
+              Ошибку легко спутать с «строк 0», если не проверять status;
+            - human-имя контейнера в cAdvisor — лейбл
+              container_label_com_docker_compose_service, а не container_name.
+              Для сравнения между прогонами фильтруй по compose-лейблам
+              (project, service): хэш-лейблы (id, image с sha256, config_hash)
+              меняются при каждой пересборке;
+            - Grafana: провижиненные дашборды при allowUiUpdates: false
+              не редактируются в UI — правки только через lakehouse.json
+              и рестарт контейнера.
 
     - item: superset_config
       render: 88
@@ -1402,7 +1529,8 @@ project:
       file: SMOKE_TEST.md
       description: |
         Автоматический сквозной тест: развертывание стенда с нуля,
-        доступность сервисов, применение коннекторов через jikkou,
+        доступность сервисов, проверка стека мониторинга (метрики + логи + provisioning),
+        применение коннекторов через jikkou,
         проверка SCD2-сценариев orders и payments на живом пайплайне
         и смоук BI-слоя Superset.
       content:
@@ -1565,6 +1693,19 @@ project:
             HTTP-код проверяется явно: не-200 (включая 500 и 404) уходит
             в FAIL с хвостом ошибок из docker logs superset.
         - cmd: cat
+          args: docker/scripts/smoke-monitoring.sh
+          title: Проверка стека мониторинга
+        - type: text
+          body: |
+            Отдельный скрипт, выполняемый после smoke-checks.sh. Проверяет не только
+            доступность портов, но и то, что данные реально текут:
+            1. Health-check: VM, vmagent, Loki, cAdvisor, Grafana, Alloy;
+            2. Метрики дошли до VM: все таргеты up;
+            3. Контейнерные метрики есть в VM (count > 0 + topk);
+            4. Логи дошли до Loki (query_range за 300s);
+            5. Grafana provisioning: datasource'ы, папка Lakehouse, дашборды.
+            Подробности — [MONITORING](MONITORING.md).
+        - cmd: cat
           args: docker/scripts/smoke-utils.sh
           title: Утилиты
         - type: text
@@ -1662,4 +1803,5 @@ project:
             - ["docker/scripts/superset-init.sh, docker/etc/superset/", "[SUPERSET_CONFIG](SUPERSET_CONFIG.md)"]
             - ["docker/scripts/minio-init.sh", "[MINIO_CONFIG](MINIO_CONFIG.md)"]
             - ["docker/scripts/smoke-*.sh, .github/workflows/smoke.yml", "[SMOKE_TEST](SMOKE_TEST.md)"]
+            - ["docker/monitoring/, docker/scripts/smoke-monitoring.sh", "[MONITORING](MONITORING.md)"]
             - ["README.md", "[README](../README.md)"]

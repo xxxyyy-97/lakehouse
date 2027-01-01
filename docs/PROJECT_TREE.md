@@ -95,6 +95,19 @@ tree -a -I '.git|.env|deprecated'
 │   ├── jikkou
 │   │   ├── application.conf
 │   │   └── contexts.json
+│   ├── monitoring
+│   │   ├── alloy
+│   │   │   └── config.alloy
+│   │   ├── grafana
+│   │   │   ├── dashboards
+│   │   │   │   └── lakehouse.json
+│   │   │   └── provisioning
+│   │   │       ├── dashboards
+│   │   │       │   └── dashboards.yaml
+│   │   │       └── datasources
+│   │   │           └── datasources.yml
+│   │   ├── loki.yml
+│   │   └── vmagent.yml
 │   └── scripts
 │       ├── ch-query.sh
 │       ├── clickhouse-config-init.sh
@@ -106,6 +119,7 @@ tree -a -I '.git|.env|deprecated'
 │       ├── smoke-checks.sh
 │       ├── smoke-e2e-orders.sh
 │       ├── smoke-e2e-payments.sh
+│       ├── smoke-monitoring.sh
 │       ├── smoke-superset.sh
 │       ├── smoke-utils.sh
 │       ├── superset-init.sh
@@ -120,6 +134,7 @@ tree -a -I '.git|.env|deprecated'
     ├── INFRASTRUCTURE.md
     ├── JIKKOU_CONFIG.md
     ├── MINIO_CONFIG.md
+    ├── MONITORING.md
     ├── PROJECT_TREE.md
     ├── README.md
     ├── SMOKE_TEST.md
@@ -128,7 +143,7 @@ tree -a -I '.git|.env|deprecated'
     ├── TRINO_CONFIG.md
     └── docs.yml
 
-26 directories, 81 files
+33 directories, 89 files
 ```
 
 ## Что где документировано
@@ -147,4 +162,5 @@ tree -a -I '.git|.env|deprecated'
 | docker/scripts/superset-init.sh, docker/etc/superset/ | [SUPERSET_CONFIG](SUPERSET_CONFIG.md) |
 | docker/scripts/minio-init.sh | [MINIO_CONFIG](MINIO_CONFIG.md) |
 | docker/scripts/smoke-*.sh, .github/workflows/smoke.yml | [SMOKE_TEST](SMOKE_TEST.md) |
+| docker/monitoring/, docker/scripts/smoke-monitoring.sh | [MONITORING](MONITORING.md) |
 | README.md | [README](../README.md) |
