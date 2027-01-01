@@ -29,7 +29,7 @@ jobs:
 
       - name: Smoke apply connectors
         run: bash scripts/smoke-apply-connectors.sh
-      
+
       - name: Smoke e2e orders
         run: bash scripts/smoke-e2e-orders.sh
 
@@ -38,6 +38,9 @@ jobs:
 
       - name: Smoke superset
         run: bash scripts/smoke-superset.sh
+
+      - name: Smoke monitoring
+        run: bash scripts/smoke-monitoring.sh
 
       - name: Dump logs on failure
         if: failure()
