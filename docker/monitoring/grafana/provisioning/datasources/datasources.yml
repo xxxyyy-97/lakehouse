@@ -14,16 +14,16 @@ datasources:
     url: http://loki:3100
     editable: false
 
-  - name: ClickHouse
-    type: grafana-clickhouse-datasource
-    access: proxy
-    url: http://clickhouse:8123
-    editable: false
-    jsonData:
-      protocol: HTTP
-      defaultDatabase: bi
-      server: clickhouse
-      port: 8123
-    secureJsonData:
-      username: ${__env{CLICKHOUSE_USER}}
-      password: ${__env{CLICKHOUSE_PASSWORD}}
+  # - name: ClickHouse
+  #   type: grafana-clickhouse-datasource
+  #   access: proxy
+  #   url: http://clickhouse:8123
+  #   editable: false
+  #   jsonData:
+  #     protocol: HTTP
+  #     defaultDatabase: bi
+  #     server: clickhouse
+  #     port: 8123
+  #   secureJsonData:
+  #     username: ${__env{CLICKHOUSE_USER}}
+  #     password: ${__env{CLICKHOUSE_PASSWORD}}
